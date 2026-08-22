@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rovex Bridge | Multi-Platform SaaS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        dark: '#0d0e11',
+                        surface: '#121316',
+                        card: '#18191e',
+                        border: '#22242b',
+                        neon: '#E2FD52',
+                        cyan: '#38BDF8',
+                        rose: '#F43F5E'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #0d0e11; color: #ffffff; font-family: system-ui, -apple-system, sans-serif; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #121316; }
+        ::-webkit-scrollbar-thumb { background: #22242b; border-radius: 4px; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .glass-input { background: #121316; border: 1px solid #22242b; color: white; transition: all 0.2s; }
+        .glass-input:focus { border-color: #E2FD52; outline: none; }
+        .btn-primary { background: #E2FD52; color: #0d0e11; font-weight: bold; transition: all 0.2s; }
+        .btn-primary:hover { box-shadow: 0 0 15px rgba(226, 253, 82, 0.4); }
+    </style>
+</head>
+<body class="h-screen flex overflow-hidden">
+
+    <!-- Fixed Left Sidebar -->
+    <aside id="sidebar" class="w-60 bg-surface border-r border-border flex flex-col h-full z-10 relative transition-transform duration-300">
+        <div class="p-6 border-b border-border flex items-center gap-3">
+            <div class="w-8 h-8 rounded-lg bg-neon flex items-center justify-center text-dark font-black text-xl">R</div>
+            <h1 class="text-xl font-bold tracking-wider">ROVEX</h1>
+        </div>
+        
+        <nav class="flex-1 py-4 flex flex-col gap-1 px-3" id="main-nav">
+            <a href="#webhooks" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="webhooks">
+                <i data-lucide="zap" class="w-5 h-5"></i> Webhooks & Alerts
+            </a>
+            <a href="#copytrading" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="copytrading">
+                <i data-lucide="users" class="w-5 h-5"></i> Copy Trading
+            </a>
+            <a href="#calendar" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="calendar">
+                <i data-lucide="calendar" class="w-5 h-5"></i> PnL Calendar
+            </a>
+            <a href="#positions" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="positions">
+                <i data-lucide="bar-chart-2" class="w-5 h-5"></i> Live Positions
+            </a>
+            <a href="#apikeys" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="apikeys">
+                <i data-lucide="key" class="w-5 h-5"></i> API Keys Vault
+            </a>
+            <a href="#subscriptions" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="subscriptions">
+                <i data-lucide="credit-card" class="w-5 h-5"></i> Subscriptions
+            </a>
+        </nav>
+        
+        <div class="p-4 border-t border-border">
+            <div class="bg-card rounded-lg p-3 border border-border">
+                <p class="text-xs text-gray-400 mb-1">Status</p>
+                <div class="flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-neon animate-pulse"></span>
+                    <span class="text-sm font-medium text-white">Engine Online</span>
+                </div>
+                <div class="text-[10px] text-gray-500 mt-2 flex justify-between">
+                    <span>Latency:</span> <span id="ui-latency" class="text-cyan">12ms</span>
+                </div>
+            </div>
+            <a href="#owner" class="mt-4 block text-center text-xs text-gray-600 hover:text-neon transition-colors">Admin Area</a>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 h-full overflow-y-auto bg-dark relative p-8">
+        
+        <!-- Standard App Views -->
+        <div id="standard-views">
+            <!-- Header Metrics -->
+            <div class="grid grid-cols-3 gap-6 mb-8">
+                <div class="bg-card p-5 rounded-xl border border-border">
+                    <p class="text-gray-400 text-sm mb-1">Total Equity</p>
+                    <h2 class="text-3xl font-bold" id="metric-equity">$0.00</h2>
+                </div>
+                <div class="bg-card p-5 rounded-xl border border-border">
+                    <p class="text-gray-400 text-sm mb-1">Today's PnL</p>
+                    <h2 class="text-3xl font-bold text-neon" id="metric-pnl">+$0.00</h2>
+                </div>
+                <div class="bg-card p-5 rounded-xl border border-border">
+                    <p class="text-gray-400 text-sm mb-1">Active Positions</p>
+                    <h2 class="text-3xl font-bold text-cyan" id="metric-positions">0</h2>
+                </div>
+            </div>
+
+            <!-- View: Webhooks -->
+            <div id="view-webhooks" class="tab-content">
+                <div class="bg-card border border-border rounded-xl p-6 mb-6">
+                    <h3 class="text-lg font-bold mb-4 flex items-center gap-2"><i data-lucide="zap" class="text-neon w-5 h-5"></i> TradingView Webhook URL</h3>
+                    <div class="flex gap-4">
+                        <input type="text" id="webhook-url" readonly class="glass-input flex-1 rounded-lg px-4 py-2 font-mono text-sm text-cyan" value="http://YOUR_VPS_IP:8000/webhook">
+                        <button onclick="copyToClipboard('webhook-url')" class="btn-primary px-4 py-2 rounded-lg flex items-center gap-2 text-sm"><i data-lucide="copy" class="w-4 h-4"></i> Copy</button>
+                    </div>
+                    <div class="mt-6 bg-surface p-4 rounded-lg border border-border">
+                        <p class="text-sm text-gray-400 mb-2">Example TV Alert Message (JSON):</p>
+                        <pre class="font-mono text-xs text-gray-300 overflow-x-auto">
+{
+  "token": "YOUR_ROVEX_TOKEN",
+  "symbol": "EURUSD",
+  "action": "BUY",
+  "lot": 0.1,
+  "sl": 1.0850,
+  "tp": 1.0950
+}</pre>
+                    </div>
+                </div>
+            </div>
+
+            <!-- View: Copy Trading -->
+            <div id="view-copytrading" class="tab-content">
+                <h3 class="text-xl font-bold mb-4">Marketplace</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6" id="strategies-container">
+                    <!-- Rendered via JS -->
+                </div>
+            </div>
+
+            <!-- View: Calendar -->
+            <div id="view-calendar" class="tab-content">
+                <div class="bg-card border border-border rounded-xl p-6">
+                    <h3 class="text-lg font-bold mb-6">Monthly PnL Heatmap</h3>
+                    <div class="grid grid-cols-7 gap-3 text-center" id="calendar-grid">
+                        <div class="text-xs font-bold text-gray-500 pb-2">Sun</div>
+                        <div class="text-xs font-bold text-gray-500 pb-2">Mon</div>
+                        <div class="text-xs font-bold text-gray-500 pb-2">Tue</div>
+                        <div class="text-xs font-bold text-gray-500 pb-2">Wed</div>
+                        <div class="text-xs font-bold text-gray-500 pb-2">Thu</div>
+                        <div class="text-xs font-bold text-gray-500 pb-2">Fri</div>
+                        <div class="text-xs font-bold text-gray-500 pb-2">Sat</div>
+                        <!-- Rendered via JS -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- View: Positions -->
+            <div id="view-positions" class="tab-content">
+                <div class="bg-card border border-border rounded-xl overflow-hidden">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-surface border-b border-border text-xs uppercase text-gray-400">
+                                <th class="p-4">Symbol</th>
+                                <th class="p-4">Side</th>
+                                <th class="p-4">Lot</th>
+                                <th class="p-4">Open Price</th>
+                                <th class="p-4">Current PnL</th>
+                            </tr>
+                        </thead>
+                        <tbody id="positions-table" class="text-sm divide-y divide-border">
+                            <!-- Rendered via JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- View: API Keys -->
+            <div id="view-apikeys" class="tab-content">
+                <div class="bg-card border border-border rounded-xl p-6 max-w-2xl">
+                    <h3 class="text-lg font-bold mb-4">Crypto Exchange Credentials</h3>
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-xs text-gray-400 mb-1">Exchange</label>
+                            <select id="api-exchange" class="glass-input w-full rounded-lg px-4 py-2">
+                                <option value="BINANCE">Binance</option>
+                                <option value="BYBIT">Bybit</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs text-gray-400 mb-1">API Key</label>
+                            <input type="text" id="api-key" class="glass-input w-full rounded-lg px-4 py-2" placeholder="Enter API Key">
+                        </div>
+                        <div>
+                            <label class="block text-xs text-gray-400 mb-1">API Secret</label>
+                            <input type="password" id="api-secret" class="glass-input w-full rounded-lg px-4 py-2" placeholder="Enter API Secret">
+                        </div>
+                        <button onclick="saveApiKeys()" class="btn-primary w-full py-2.5 rounded-lg mt-2">Save Keys Securely</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- View: Subscriptions -->
+            <div id="view-subscriptions" class="tab-content">
+                <div class="bg-card border border-border rounded-xl p-6">
+                    <h3 class="text-lg font-bold mb-4 flex items-center gap-2"><i data-lucide="shield-check" class="text-neon"></i> Premium Access</h3>
+                    <div class="p-4 bg-surface rounded-lg border border-border mb-6">
+                        <p class="text-sm text-gray-400">Current Status: <span class="text-white font-bold" id="sub-status">FREE TIER</span></p>
+                    </div>
+                    <h4 class="font-bold mb-3">Submit Payment (USDT)</h4>
+                    <div class="space-y-4 max-w-md">
+                        <div class="p-3 bg-surface border border-border rounded-lg text-xs font-mono">
+                            TRC20: <span class="text-cyan">Txxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</span>
+                        </div>
+                        <input type="text" id="pay-txid" class="glass-input w-full rounded-lg px-4 py-2 text-sm" placeholder="Paste Transaction ID (TXID) here">
+                        <button onclick="submitPayment()" class="btn-primary w-full py-2.5 rounded-lg text-sm">Submit for Verification</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Hidden Owner Suite -->
+        <div id="owner-views" class="hidden">
+            <!-- Owner Login -->
+            <div id="owner-login" class="flex items-center justify-center h-[80vh]">
+                <div class="bg-card border border-border rounded-xl p-8 w-96 text-center shadow-2xl">
+                    <div class="w-12 h-12 bg-rose rounded-full mx-auto mb-4 flex items-center justify-center">
+                        <i data-lucide="lock" class="text-white"></i>
+                    </div>
+                    <h2 class="text-xl font-bold mb-6">Master Override</h2>
+                    <input type="password" id="admin-pass" class="glass-input w-full rounded-lg px-4 py-2 mb-4 text-center" placeholder="Admin Password">
+                    <button onclick="adminLogin()" class="w-full bg-rose text-white font-bold py-2.5 rounded-lg hover:bg-red-600 transition-colors">Authenticate</button>
+                </div>
+            </div>
+
+            <!-- Owner Dashboard -->
+            <div id="owner-panel" class="hidden">
+                <div class="flex justify-between items-center mb-8">
+                    <h2 class="text-2xl font-bold text-rose">Admin Suite</h2>
+                    <div class="flex gap-4">
+                        <button onclick="toggleKillSwitch()" id="btn-killswitch" class="px-4 py-2 bg-rose text-white rounded-lg font-bold flex items-center gap-2"><i data-lucide="alert-triangle" class="w-4 h-4"></i> ENGAGE KILL SWITCH</button>
+                        <button onclick="logoutAdmin()" class="px-4 py-2 bg-surface border border-border rounded-lg">Exit</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-6">
+                    <!-- EA Management -->
+                    <div class="bg-card border border-border rounded-xl p-6">
+                        <h3 class="text-lg font-bold mb-4">Dynamic EA Manager</h3>
+                        <p class="text-sm text-gray-400 mb-2">Active Build: <span id="active-ea-name" class="text-cyan">None</span></p>
+                        <input type="file" id="ea-file" accept=".ex5,.mq5" class="text-sm mb-4 block w-full file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-surface file:text-white hover:file:bg-border">
+                        <button onclick="uploadEA()" class="btn-primary px-4 py-2 rounded-lg text-sm">Upload Binary</button>
+                    </div>
+
+                    <!-- Pending Payments -->
+                    <div class="bg-card border border-border rounded-xl p-6">
+                        <h3 class="text-lg font-bold mb-4">Pending Verifications</h3>
+                        <div id="pending-payments-list" class="space-y-3 max-h-48 overflow-y-auto">
+                            <!-- Rendered via JS -->
+                        </div>
+                    </div>
+                    
+                    <!-- User Directory (Full Width) -->
+                    <div class="bg-card border border-border rounded-xl p-6 col-span-2">
+                        <h3 class="text-lg font-bold mb-4">User Directory</h3>
+                        <table class="w-full text-left border-collapse text-sm">
+                            <thead>
+                                <tr class="bg-surface text-gray-400">
+                                    <th class="p-3">User Token</th>
+                                    <th class="p-3">Role</th>
+                                    <th class="p-3">Status</th>
+                                    <th class="p-3">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="user-directory-table" class="divide-y divide-border">
+                                <!-- Rendered via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // CONFIG
+        const BACKEND_URL = "http://127.0.0.1:8000"; // Replace with actual VPS IP
+        
+        // MOCK FALLBACK DATA (For UI preview if backend is offline)
+        const MOCK_DATA = {
+            equity: 12450.50,
+            pnl: 342.20,
+            positions: [
+                { symbol: "EURUSD", side: "BUY", lot: 0.5, open_price: 1.08500, pnl: 45.20 },
+                { symbol: "BTCUSDT", side: "SELL", lot: 0.1, open_price: 64200.00, pnl: -12.50 }
+            ],
+            calendar: Array.from({length: 30}, (_, i) => (Math.random() * 200) - 50),
+            strategies: [
+                { id: 1, alias: "Apex Alpha", symbol: "XAUUSD", win_rate: 78, monthly_roi: 12.5, subs: 142 },
+                { id: 2, alias: "Crypto Momentum", symbol: "BTCUSDT", win_rate: 65, monthly_roi: 8.2, subs: 89 }
+            ],
+            admin_users: [
+                { token: "USR_101", role: "USER", status: "ACTIVE" },
+                { token: "USR_992", role: "MASTER", status: "ACTIVE" }
+            ],
+            admin_payments: [
+                { id: 1, token: "USR_555", txid: "TRC_99x...", amount: 50 }
+            ]
+        };
+
+        // Initialize Icons
+        lucide.createIcons();
+
+        // State
+        let USER_TOKEN = localStorage.getItem('rovex_token') || 'TEST_USER_1'; 
+        let ADMIN_TOKEN = localStorage.getItem('rovex_admin_token');
+
+        // Router
+        function handleRoute() {
+            const hash = window.location.hash || '#webhooks';
+            const standardViews = document.getElementById('standard-views');
+            const ownerViews = document.getElementById('owner-views');
+            const sidebar = document.getElementById('sidebar');
+
+            // Hide all tabs
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.nav-link').forEach(el => {
+                el.classList.remove('bg-card', 'text-white', 'border-l-2', 'border-neon');
+                el.classList.add('text-gray-400');
+            });
+
+            if (hash === '#owner') {
+                standardViews.classList.add('hidden');
+                ownerViews.classList.remove('hidden');
+                sidebar.classList.add('-translate-x-full'); // Hide sidebar in admin mode
+                
+                if (ADMIN_TOKEN) {
+                    document.getElementById('owner-login').classList.add('hidden');
+                    document.getElementById('owner-panel').classList.remove('hidden');
+                    loadAdminData();
+                } else {
+                    document.getElementById('owner-login').classList.remove('hidden');
+                    document.getElementById('owner-panel').classList.add('hidden');
+                }
+            } else {
+                sidebar.classList.remove('-translate-x-full');
+                standardViews.classList.remove('hidden');
+                ownerViews.classList.add('hidden');
+                
+                const targetId = hash.replace('#', '');
+                const targetTab = document.getElementById(`view-${targetId}`);
+                const targetNav = document.querySelector(`[data-target="${targetId}"]`);
+                
+                if (targetTab) targetTab.classList.add('active');
+                if (targetNav) {
+                    targetNav.classList.remove('text-gray-400');
+                    targetNav.classList.add('bg-card', 'text-white', 'border-l-2', 'border-neon');
+                }
+                
+                if(targetId === 'copytrading') renderStrategies();
+                if(targetId === 'calendar') re
