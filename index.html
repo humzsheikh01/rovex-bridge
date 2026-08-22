@@ -1,40 +1,257 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Rovex Bridge | Multi-Platform SaaS</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        dark: '#0d0e11',
-                        surface: '#121316',
-                        card: '#18191e',
-                        border: '#22242b',
-                        neon: '#E2FD52',
-                        cyan: '#38BDF8',
-                        rose: '#F43F5E'
-                    }
+//+------------------------------------------------------------------+
+//|                                              RovexBridgeEA.mq5   |
+//|                             Copyright 2024, Production Ready     |
+//|                                             No DLL Dependencies  |
+//+------------------------------------------------------------------+
+#property copyright "Rovex Solutions"
+#property link      "https://rovex.example.com"
+#property version   "2.00"
+
+#include <Trade\Trade.mqh>
+
+//--- Input parameters (Wired directly to the FastAPI Backend)
+input string InpServerURL = "http://127.0.0.1:8000"; 
+input string InpUserToken = "RVX_MASTER_001";           
+input int    InpCheckTimer = 1000;                   
+input ulong  InpMagicNumber = 882910;                
+input double InpSlippage = 3.0;                      
+
+CTrade trade;
+int telemetryCounter = 0; // Throttle telemetry to not spam the server
+
+//+------------------------------------------------------------------+
+//| Expert initialization function                                   |
+//+------------------------------------------------------------------+
+int OnInit()
+{
+    trade.SetExpertMagicNumber(InpMagicNumber);
+    trade.SetDeviationInPoints((ulong)InpSlippage);
+    trade.SetTypeFilling(ORDER_FILLING_IOC);
+    
+    // Core Background Loop Setup
+    EventSetMillisecondTimer(InpCheckTimer);
+    
+    Print("RovexBridgeEA Active. Bound to Backend: ", InpServerURL, " | User: ", InpUserToken);
+    return(INIT_SUCCEEDED);
+}
+
+//+------------------------------------------------------------------+
+//| Expert deinitialization function                                 |
+//+------------------------------------------------------------------+
+void OnDeinit(const int reason)
+{
+    EventKillTimer();
+    Print("RovexBridgeEA Shutdown Sequence Completed.");
+}
+
+//+------------------------------------------------------------------+
+//| Master Event Loop (Polling Signals & Syncing Telemetry)          |
+//+------------------------------------------------------------------+
+void OnTimer()
+{
+    // 1. POLL FOR PENDING SIGNALS
+    char post[], result[];
+    string headers;
+    string url = InpServerURL + "/api/v1/get-mt5-signals?token=" + InpUserToken;
+    
+    int res = WebRequest("GET", url, NULL, NULL, 5000, post, 0, result, headers);
+    if (res == 200)
+    {
+        string json = CharArrayToString(result);
+        if (StringFind(json, "\"status\":\"SIGNAL\"") >= 0)
+        {
+            Print("EXECUTING SIGNAL: ", json);
+            ExecuteSignal(json);
+        }
+    }
+
+    // 2. PERIODIC TELEMETRY SYNC (Runs every ~3 seconds)
+    telemetryCounter++;
+    if(telemetryCounter >= (3000 / InpCheckTimer)) 
+    {
+        SyncLivePositionsToBackend();
+        telemetryCounter = 0;
+    }
+}
+
+//+------------------------------------------------------------------+
+//| Market Execution Engine (Native JSON String Parsing)             |
+//+------------------------------------------------------------------+
+void ExecuteSignal(string jsonStr)
+{
+    string action = ExtractJsonString(jsonStr, "\"action\"");
+    string symbol = ExtractJsonString(jsonStr, "\"symbol\"");
+    double lot = ExtractJsonDouble(jsonStr, "\"lot\"");
+    
+    if (symbol == "" || action == "") return;
+    SymbolSelect(symbol, true);
+    
+    if (action == "BUY")
+    {
+        double ask = SymbolInfoDouble(symbol, SYMBOL_ASK);
+        if(!trade.Buy(lot, symbol, ask, 0.0, 0.0)) Print("Buy Failed: ", trade.ResultRetcodeDescription());
+    }
+    else if (action == "SELL")
+    {
+        double bid = SymbolInfoDouble(symbol, SYMBOL_BID);
+        if(!trade.Sell(lot, symbol, bid, 0.0, 0.0)) Print("Sell Failed: ", trade.ResultRetcodeDescription());
+    }
+    else if (action == "CLOSE")
+    {
+        // Close specific ticket if provided by UI UI emergency close
+        string targetTicket = ExtractJsonString(jsonStr, "\"ticket\"");
+        if (targetTicket != "") 
+        {
+            ulong tkt = (ulong)StringToInteger(targetTicket);
+            if(PositionSelectByTicket(tkt)) trade.PositionClose(tkt);
+            return;
+        }
+
+        // Close ALL matching symbol positions
+        for (int i = PositionsTotal() - 1; i >= 0; i--)
+        {
+            if (PositionSelectByTicket(PositionGetTicket(i)))
+            {
+                if (PositionGetString(POSITION_SYMBOL) == symbol)
+                {
+                    trade.PositionClose(PositionGetTicket(i));
                 }
             }
         }
-    </script>
-    <style>
-        body { background-color: #0d0e11; color: #ffffff; font-family: system-ui, -apple-system, sans-serif; }
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: #121316; }
-        ::-webkit-scrollbar-thumb { background: #22242b; border-radius: 4px; }
-        .tab-content { display: none; }
-        .tab-content.active { display: block; }
-        .glass-input { background: #121316; border: 1px solid #22242b; color: white; transition: all 0.2s; }
-        .glass-input:focus { border-color: #E2FD52; outline: none; }
-        .btn-primary { background: #E2FD52; color: #0d0e11; font-weight: bold; transition: all 0.2s; }
-        .btn-primary:hover { box-shadow: 0 0 15px rgba(226, 253, 82, 0.4); }
-    </style>
+    }
+}
+
+//+------------------------------------------------------------------+
+//| Deal History Listener (Instant Closed Trade Reporting)           |
+//+------------------------------------------------------------------+
+void OnTradeTransaction(const MqlTradeTransaction& trans, const MqlTradeRequest& request, const MqlTradeResult& result)
+{
+    if(trans.type == TRADE_TRANSACTION_DEAL_ADD)
+    {
+        ulong ticket = trans.deal;
+        if(HistoryDealSelect(ticket))
+        {
+            long entryType = HistoryDealGetInteger(ticket, DEAL_ENTRY);
+            
+            // Deal is an OUT -> Position closed -> Report to Dashboard PnL Matrix
+            if(entryType == DEAL_ENTRY_OUT) 
+            {
+                string symbol = HistoryDealGetString(ticket, DEAL_SYMBOL);
+                double lot = HistoryDealGetDouble(ticket, DEAL_VOLUME);
+                double closePrice = HistoryDealGetDouble(ticket, DEAL_PRICE);
+                double pnl = HistoryDealGetDouble(ticket, DEAL_PROFIT) + HistoryDealGetDouble(ticket, DEAL_SWAP) + HistoryDealGetDouble(ticket, DEAL_COMMISSION);
+                long dealType = HistoryDealGetInteger(ticket, DEAL_TYPE);
+                string side = (dealType == DEAL_TYPE_BUY) ? "BUY_CLOSE" : "SELL_CLOSE"; 
+                
+                string payload = "{";
+                payload += "\"token\":\"" + InpUserToken + "\",";
+                payload += "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ",";
+                payload += "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",";
+                payload += "\"trades\":[{";
+                payload += "\"ticket\":\"" + IntegerToString(ticket) + "\",";
+                payload += "\"symbol\":\"" + symbol + "\",";
+                payload += "\"side\":\"" + side + "\",";
+                payload += "\"lot\":" + DoubleToString(lot, 2) + ",";
+                payload += "\"open_price\":0.0,";
+                payload += "\"close_price\":" + DoubleToString(closePrice, 5) + ",";
+                payload += "\"pnl\":" + DoubleToString(pnl, 2) + ",";
+                payload += "\"status\":\"CLOSED\"";
+                payload += "}]}";
+
+                SendTelemetry(payload);
+            }
+        }
+    }
+}
+
+//+------------------------------------------------------------------+
+//| Batches open positions to construct JSON array payload           |
+//+------------------------------------------------------------------+
+void SyncLivePositionsToBackend()
+{
+    string payload = "{";
+    payload += "\"token\":\"" + InpUserToken + "\",";
+    payload += "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ",";
+    payload += "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",";
+    payload += "\"trades\":[";
+    
+    int total = PositionsTotal();
+    for(int i = 0; i < total; i++)
+    {
+        ulong ticket = PositionGetTicket(i);
+        if(ticket > 0)
+        {
+            string symbol = PositionGetString(POSITION_SYMBOL);
+            long type = PositionGetInteger(POSITION_TYPE);
+            string side = (type == POSITION_TYPE_BUY) ? "BUY" : "SELL";
+            double lot = PositionGetDouble(POSITION_VOLUME);
+            double open_price = PositionGetDouble(POSITION_PRICE_OPEN);
+            double close_price = PositionGetDouble(POSITION_PRICE_CURRENT);
+            double pnl = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+            
+            payload += "{";
+            payload += "\"ticket\":\"" + IntegerToString(ticket) + "\",";
+            payload += "\"symbol\":\"" + symbol + "\",";
+            payload += "\"side\":\"" + side + "\",";
+            payload += "\"lot\":" + DoubleToString(lot, 2) + ",";
+            payload += "\"open_price\":" + DoubleToString(open_price, 5) + ",";
+            payload += "\"close_price\":" + DoubleToString(close_price, 5) + ",";
+            payload += "\"pnl\":" + DoubleToString(pnl, 2) + ",";
+            payload += "\"status\":\"OPEN\"";
+            payload += "}";
+            
+            if(i < total - 1) payload += ",";
+        }
+    }
+    payload += "]}";
+    
+    SendTelemetry(payload);
+}
+
+void SendTelemetry(string jsonPayload)
+{
+    string url = InpServerURL + "/api/v1/report-mt5-trade";
+    char post[], result[];
+    StringToCharArray(jsonPayload, post, 0, StringLen(jsonPayload), CP_UTF8);
+    string headers = "Content-Type: application/json\r\n";
+    WebRequest("POST", url, headers, 3000, post, result, headers);
+}
+
+//+------------------------------------------------------------------+
+//| NATIVE JSON STRING EXTRACTOR (Zero DLL Required)                 |
+//+------------------------------------------------------------------+
+string ExtractJsonString(string json, string key)
+{
+    int keyPos = StringFind(json, key);
+    if (keyPos < 0) return "";
+    int colonPos = StringFind(json, ":", keyPos);
+    int quote1 = StringFind(json, "\"", colonPos);
+    int quote2 = StringFind(json, "\"", quote1 + 1);
+    if (quote1 >= 0 && quote2 > quote1)
+    {
+        return StringSubstr(json, quote1 + 1, quote2 - quote1 - 1);
+    }
+    return "";
+}
+
+double ExtractJsonDouble(string json, string key)
+{
+    int keyPos = StringFind(json, key);
+    if (keyPos < 0) return 0.0;
+    int colonPos = StringFind(json, ":", keyPos);
+    int commaPos = StringFind(json, ",", colonPos);
+    int bracketPos = StringFind(json, "}", colonPos);
+    int endPos = commaPos;
+    if (endPos < 0 || (bracketPos >= 0 && bracketPos < endPos)) endPos = bracketPos;
+    if (colonPos >= 0 && endPos > colonPos)
+    {
+        string valStr = StringSubstr(json, colonPos + 1, endPos - colonPos - 1);
+        StringReplace(valStr, " ", ""); 
+        return StringToDouble(valStr);
+    }
+    return 0.0;
+}
+//+------------------------------------------------------------------+    </style>
 </head>
 <body class="h-screen flex overflow-hidden">
 
