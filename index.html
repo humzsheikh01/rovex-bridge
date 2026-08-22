@@ -233,4 +233,527 @@
                         <div><h3 class="text-xl font-bold text-white">Vault Security</h3><p class="text-xs text-gray-400">Credentials are encrypted inside SQLite</p></div>
                     </div>
                     <div class="space-y-5">
-                        <div><label class="block text-xs font-bol
+                        <div><label class="block text-xs font-bold text-gray-400 mb-1 uppercase">Exchange</label><select id="api-exchange" class="glass-input w-full rounded-lg px-4 py-3"><option value="BINANCE">Binance</option><option value="BYBIT">Bybit</option></select></div>
+                        <div><label class="block text-xs font-bold text-gray-400 mb-1 uppercase">Public API Key</label><input type="text" id="api-key" class="glass-input w-full rounded-lg px-4 py-3" placeholder="Paste key here"></div>
+                        <div><label class="block text-xs font-bold text-gray-400 mb-1 uppercase">Private API Secret</label><input type="password" id="api-secret" class="glass-input w-full rounded-lg px-4 py-3" placeholder="Paste secret here"></div>
+                        <button onclick="saveApiKeys()" class="btn-primary w-full py-3.5 rounded-lg mt-4 text-sm uppercase tracking-wider flex justify-center items-center gap-2"><i data-lucide="lock" class="w-4 h-4"></i> Save to Vault</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab 6: Subscriptions -->
+            <div id="view-subscriptions" class="tab-content mt-4 md:mt-8">
+                <div class="bg-card border border-border rounded-xl p-6 md:p-8 max-w-2xl mx-auto shadow-xl">
+                    <h3 class="text-2xl font-bold text-white mb-2">Upgrade Access</h3>
+                    <div class="p-5 bg-gradient-to-r from-surface to-card rounded-lg border border-border mb-8 flex justify-between items-center shadow-inner mt-4">
+                        <div><p class="text-xs text-gray-400 uppercase tracking-widest mb-1">Current Tier</p><p class="text-2xl text-white font-black" id="sub-status-page">Querying...</p></div>
+                        <div class="text-right"><p class="text-xs text-gray-400 uppercase tracking-widest mb-1">Valid Until</p><p class="text-sm text-cyan font-mono bg-dark px-3 py-1 rounded" id="sub-expiry-page">--</p></div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
+                        <div class="p-4 bg-surface border border-border rounded-lg"><p class="text-[10px] text-gray-400 font-bold mb-1 uppercase">USDT TRC20</p><div class="flex gap-2"><input type="text" id="addr-trc20" readonly class="bg-transparent text-white font-mono text-xs w-full outline-none"><button onclick="copyToClipboard('addr-trc20')" class="text-neon p-1"><i data-lucide="copy" class="w-4 h-4"></i></button></div></div>
+                        <div class="p-4 bg-surface border border-border rounded-lg"><p class="text-[10px] text-gray-400 font-bold mb-1 uppercase">USDT BEP20</p><div class="flex gap-2"><input type="text" id="addr-bep20" readonly class="bg-transparent text-white font-mono text-xs w-full outline-none"><button onclick="copyToClipboard('addr-bep20')" class="text-neon p-1"><i data-lucide="copy" class="w-4 h-4"></i></button></div></div>
+                    </div>
+                    <div class="space-y-4">
+                        <div><label class="block text-xs text-gray-500 mb-1">Plan</label><select id="pay-plan" class="glass-input w-full rounded-lg px-4 py-3 text-sm"><option value="PRO_MONTHLY">Pro Monthly ($50)</option></select></div>
+                        <div><label class="block text-xs text-gray-500 mb-1">Transaction Hash (TXID)</label><input type="text" id="pay-txid" class="glass-input w-full rounded-lg px-4 py-3 text-sm font-mono" placeholder="Paste on-chain hash..."></div>
+                        <button onclick="submitPayment()" class="btn-primary w-full py-4 rounded-lg text-sm font-black uppercase tracking-widest mt-2 flex justify-center items-center gap-2"><i data-lucide="check-circle" class="w-5 h-5"></i> Submit Verification</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Hidden Owner Suite (Admin Dashboard) -->
+        <div id="owner-views" class="hidden mt-4 md:mt-8">
+            <div id="owner-login" class="flex items-center justify-center min-h-[70vh]">
+                <div class="bg-card border border-border rounded-xl p-8 w-[90%] max-w-md text-center shadow-2xl relative overflow-hidden">
+                    <div class="absolute top-0 left-0 w-full h-1 bg-rose"></div>
+                    <div class="w-16 h-16 bg-rose/20 rounded-full mx-auto mb-6 flex items-center justify-center border border-rose/50"><i data-lucide="shield-alert" class="text-rose w-8 h-8"></i></div>
+                    <h2 class="text-2xl font-black mb-2 text-white">Master Override</h2>
+                    <input type="password" id="admin-pass" class="glass-input w-full rounded-lg px-4 py-3 mb-4 text-center font-mono tracking-widest" placeholder="PASSWORD">
+                    <button onclick="adminLogin()" class="w-full bg-rose text-white font-bold py-3 rounded-lg hover:bg-red-600 transition-colors uppercase tracking-widest text-sm">Grant Access</button>
+                </div>
+            </div>
+
+            <div id="owner-panel" class="hidden">
+                <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+                    <div>
+                        <h2 class="text-3xl font-black text-rose flex items-center gap-3"><i data-lucide="cpu" class="w-8 h-8"></i> Command Center</h2>
+                    </div>
+                    <div class="flex flex-wrap gap-3 w-full md:w-auto">
+                        <button onclick="toggleKillSwitch()" id="btn-killswitch" class="flex-1 md:flex-none px-6 py-3 bg-rose text-white rounded-lg font-bold flex items-center justify-center gap-2 text-sm shadow-[0_0_15px_rgba(244,63,94,0.4)] transition-all"><i data-lucide="power" class="w-4 h-4"></i> <span id="ks-text">ENGAGE KILL SWITCH</span></button>
+                        <button onclick="logoutAdmin()" class="flex-1 md:flex-none px-6 py-3 bg-surface border border-border rounded-lg hover:text-white transition-colors text-sm font-bold">Exit Suite</button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+                    <div class="bg-card border border-border rounded-xl p-6 flex flex-col h-96 shadow-lg">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-lg font-bold text-white flex items-center gap-2"><i data-lucide="clock" class="w-5 h-5 text-cyan"></i> Pending Verifications</h3>
+                        </div>
+                        <div id="pending-payments-list" class="space-y-3 overflow-y-auto pr-2 flex-1">
+                            <p class="text-sm text-gray-500 italic text-center mt-10">Querying SQLite database...</p>
+                        </div>
+                    </div>
+                    
+                    <div class="bg-card border border-border rounded-xl p-6 h-96 shadow-lg flex flex-col">
+                        <h3 class="text-xs font-bold mb-2 text-gray-500 uppercase tracking-widest mt-auto">Security Override</h3>
+                        <div class="flex gap-2">
+                            <input type="password" id="new-admin-pass" class="glass-input flex-1 rounded-lg px-4 py-2 text-sm" placeholder="New Master Hash">
+                            <button onclick="changeAdminPassword()" class="bg-surface border border-border px-6 py-2 rounded-lg text-sm font-bold hover:bg-card hover:text-neon transition-colors">Confirm</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-card border border-border rounded-xl p-6 shadow-lg overflow-x-auto">
+                    <div class="flex justify-between items-center mb-6 min-w-[800px]">
+                        <h3 class="text-lg font-bold text-white flex items-center gap-2"><i data-lucide="database" class="w-5 h-5 text-gray-400"></i> Global User Directory</h3>
+                        <button onclick="loadAdminData()" class="text-xs text-gray-500 hover:text-white flex items-center gap-1 bg-surface px-3 py-1.5 rounded border border-border"><i data-lucide="refresh-cw" class="w-3 h-3"></i> Sync DB</button>
+                    </div>
+                    <table class="w-full text-left border-collapse text-sm min-w-[800px]">
+                        <thead>
+                            <tr class="bg-surface text-gray-400 text-xs uppercase tracking-wider">
+                                <th class="p-4 rounded-tl-lg">Account Email</th>
+                                <th class="p-4">Webhook Token</th>
+                                <th class="p-4">Node Status</th>
+                                <th class="p-4">Sub Tier</th>
+                                <th class="p-4 rounded-tr-lg text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="user-directory-table" class="divide-y divide-border">
+                            <tr><td colspan="5" class="p-8 text-center text-gray-500 italic">Loading directory matrix...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // ==========================================
+        // CONFIGURATION & GLOBAL STATE
+        // ==========================================
+        // Cloudflare URL as requested by user environment constraints
+        const BACKEND_URL = "https://judgment-anime-airfare-spectrum.trycloudflare.com"; 
+        
+        let AUTH_TOKEN = localStorage.getItem('rvx_auth_token') || '';
+        let USER_TOKEN = localStorage.getItem('rvx_user_token') || '';
+        let ADMIN_TOKEN = localStorage.getItem('rvx_admin_token') || '';
+        let POLLING_INTERVAL = null;
+
+        lucide.createIcons();
+        document.getElementById('webhook-url').value = `${BACKEND_URL}/webhook?token=${USER_TOKEN}`;
+        generateAlertJSON();
+
+        function toggleMobileMenu() {
+            const sidebar = document.getElementById('sidebar');
+            const overlay = document.getElementById('mobile-overlay');
+            if(sidebar.classList.contains('-translate-x-full')) {
+                sidebar.classList.remove('-translate-x-full'); overlay.classList.remove('hidden');
+            } else {
+                sidebar.classList.add('-translate-x-full'); overlay.classList.add('hidden');
+            }
+        }
+
+        // ==========================================
+        // ROBUST API WRAPPER
+        // ==========================================
+        async function apiCall(endpoint, method = 'GET', body = null, isAdmin = false) {
+            const start = Date.now();
+            try {
+                const headers = { 'Content-Type': 'application/json' };
+                if (isAdmin) headers['Authorization'] = `Bearer ${ADMIN_TOKEN}`;
+                else headers['Authorization'] = `Bearer ${AUTH_TOKEN}`;
+
+                const res = await fetch(`${BACKEND_URL}${endpoint}`, { method, headers, body: body ? JSON.stringify(body) : null });
+                
+                const latency = Date.now() - start;
+                document.getElementById('ui-latency').innerText = `${latency}ms`;
+                document.getElementById('node-status-dot').className = "w-2 h-2 rounded-full bg-neon animate-pulse";
+                document.getElementById('node-status-text').innerText = "Connected";
+                document.getElementById('node-status-text').className = "text-white font-bold";
+                
+                if (!res.ok) throw new Error(await res.text());
+                return await res.json();
+            } catch (error) {
+                document.getElementById('ui-latency').innerText = `ERR`;
+                document.getElementById('node-status-dot').className = "w-2 h-2 rounded-full bg-rose";
+                document.getElementById('node-status-text').innerText = "Disconnected";
+                document.getElementById('node-status-text').className = "text-rose font-bold";
+                return null;
+            }
+        }
+
+        // ==========================================
+        // ROUTER & VIEW MANAGEMENT (ADMIN BYPASS RULE)
+        // ==========================================
+        function handleRoute() {
+            const hash = window.location.hash || '#webhooks';
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.nav-link').forEach(el => {
+                el.classList.remove('bg-card', 'text-white', 'border-l-2', 'border-neon');
+                el.classList.add('text-gray-400');
+            });
+            
+            if(window.innerWidth < 768) {
+                document.getElementById('sidebar').classList.add('-translate-x-full');
+                document.getElementById('mobile-overlay').classList.add('hidden');
+            }
+
+            // CRITICAL AUTH BYPASS RULE FOR ADMIN
+            if (hash === '#owner') {
+                document.getElementById('auth-overlay').classList.add('hidden'); // Force hide auth modal
+                document.getElementById('standard-views').classList.add('hidden');
+                document.getElementById('owner-views').classList.remove('hidden');
+                document.getElementById('sidebar').classList.add('md:-translate-x-full');
+                
+                if (ADMIN_TOKEN) {
+                    document.getElementById('owner-login').classList.add('hidden');
+                    document.getElementById('owner-panel').classList.remove('hidden');
+                    loadAdminData();
+                } else {
+                    document.getElementById('owner-login').classList.remove('hidden');
+                    document.getElementById('owner-panel').classList.add('hidden');
+                }
+            } else {
+                document.getElementById('sidebar').classList.remove('md:-translate-x-full');
+                document.getElementById('standard-views').classList.remove('hidden');
+                document.getElementById('owner-views').classList.add('hidden');
+                
+                const targetId = hash.replace('#', '');
+                const targetTab = document.getElementById(`view-${targetId}`);
+                const targetNav = document.querySelector(`[data-target="${targetId}"]`);
+                
+                if (targetTab) targetTab.classList.add('active');
+                if (targetNav) {
+                    targetNav.classList.remove('text-gray-400');
+                    targetNav.classList.add('bg-card', 'text-white', 'border-l-2', 'border-neon');
+                }
+                
+                // Fetch UI data if user is logged in
+                if(AUTH_TOKEN) {
+                    if(targetId === 'copy') renderStrategies();
+                    if(targetId === 'calendar') renderCalendar();
+                    if(targetId === 'subscriptions') loadPaymentSettings();
+                } else {
+                    // Force auth modal to show on standard views if unauthenticated
+                    document.getElementById('auth-overlay').classList.remove('hidden');
+                }
+            }
+        }
+        window.addEventListener('hashchange', handleRoute);
+        window.addEventListener('load', () => { handleRoute(); checkAuthStatus(); });
+
+        // ==========================================
+        // AUTHENTICATION SUITE
+        // ==========================================
+        function toggleAuthTab(tab) {
+            if(tab === 'login') {
+                document.getElementById('tab-login').className = "flex-1 py-4 text-sm font-bold bg-surface text-white border-b-2 border-neon";
+                document.getElementById('tab-register').className = "flex-1 py-4 text-sm font-bold text-gray-500 hover:text-white";
+                document.getElementById('form-login').classList.remove('hidden');
+                document.getElementById('form-register').classList.add('hidden');
+            } else {
+                document.getElementById('tab-register').className = "flex-1 py-4 text-sm font-bold bg-surface text-white border-b-2 border-neon";
+                document.getElementById('tab-login').className = "flex-1 py-4 text-sm font-bold text-gray-500 hover:text-white";
+                document.getElementById('form-register').classList.remove('hidden');
+                document.getElementById('form-login').classList.add('hidden');
+            }
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const email = document.getElementById('login-email').value;
+            const password = document.getElementById('login-pass').value;
+            try {
+                const res = await fetch(`${BACKEND_URL}/api/v1/auth/login`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password })
+                });
+                const data = await res.json();
+                if(!res.ok) throw new Error(data.detail || "Login Failed");
+                finalizeAuth(data);
+            } catch (err) { alert(err.message); }
+        }
+
+        async function handleRegister(e) {
+            e.preventDefault();
+            const full_name = document.getElementById('reg-name').value;
+            const email = document.getElementById('reg-email').value;
+            const pass = document.getElementById('reg-pass').value;
+            try {
+                const res = await fetch(`${BACKEND_URL}/api/v1/auth/register`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ full_name, email, password:pass })
+                });
+                const data = await res.json();
+                if(!res.ok) throw new Error(data.detail || "Registration Failed");
+                finalizeAuth(data);
+            } catch (err) { alert(err.message); }
+        }
+
+        function finalizeAuth(data) {
+            AUTH_TOKEN = data.session_token; USER_TOKEN = data.user_token;
+            localStorage.setItem('rvx_auth_token', AUTH_TOKEN);
+            localStorage.setItem('rvx_user_token', USER_TOKEN);
+            localStorage.setItem('rvx_user_email', data.email);
+            localStorage.setItem('rvx_user_name', data.full_name);
+            document.getElementById('auth-overlay').classList.add('hidden');
+            updateUIAuthStatus(true);
+        }
+
+        function logoutUser() {
+            AUTH_TOKEN = ''; USER_TOKEN = '';
+            localStorage.removeItem('rvx_auth_token'); localStorage.removeItem('rvx_user_token');
+            clearInterval(POLLING_INTERVAL);
+            updateUIAuthStatus(false);
+            if(window.location.hash !== '#owner') document.getElementById('auth-overlay').classList.remove('hidden');
+        }
+
+        async function checkAuthStatus() {
+            if(window.location.hash === '#owner') return; // Do not check standard auth if in admin section
+            if(!AUTH_TOKEN) return updateUIAuthStatus(false);
+            try {
+                const res = await fetch(`${BACKEND_URL}/api/v1/auth/me`, { headers: { 'Authorization': `Bearer ${AUTH_TOKEN}` } });
+                const data = await res.json();
+                if(!res.ok) throw new Error();
+                USER_TOKEN = data.user_token;
+                updateUIAuthStatus(true);
+            } catch(e) { logoutUser(); }
+        }
+
+        function updateUIAuthStatus(isLoggedIn) {
+            const unlogged = document.getElementById('auth-unlogged');
+            const profile = document.getElementById('user-profile-card');
+            if(isLoggedIn) {
+                unlogged.classList.add('hidden'); profile.classList.remove('hidden');
+                document.getElementById('profile-name').innerText = localStorage.getItem('rvx_user_name');
+                document.getElementById('profile-email').innerText = localStorage.getItem('rvx_user_email');
+                document.getElementById('profile-token').value = USER_TOKEN;
+                document.getElementById('webhook-url').value = `${BACKEND_URL}/webhook?token=${USER_TOKEN}`;
+                generateAlertJSON();
+                if(POLLING_INTERVAL) clearInterval(POLLING_INTERVAL);
+                pollDashboard();
+                POLLING_INTERVAL = setInterval(pollDashboard, 3000);
+            } else {
+                unlogged.classList.remove('hidden'); profile.classList.add('hidden');
+                document.getElementById('webhook-url').value = `${BACKEND_URL}/webhook?token=LOGIN_REQUIRED`;
+            }
+        }
+
+        // ==========================================
+        // UTILITIES & GENERATORS
+        // ==========================================
+        function copyToClipboard(id) {
+            const el = document.getElementById(id); el.select(); document.execCommand('copy'); alert("Copied!");
+        }
+
+        function generateAlertJSON() {
+            const payload = {
+                action: document.getElementById('ab-action').value,
+                symbol: document.getElementById('ab-symbol').value,
+                lot: parseFloat(document.getElementById('ab-lot').value) || 0.1,
+                sl: parseFloat(document.getElementById('ab-sl').value) || 0.0,
+                tp: parseFloat(document.getElementById('ab-tp').value) || 0.0
+            };
+            document.getElementById('ab-output').value = JSON.stringify(payload, null, 2);
+        }
+
+        async function sendTestWebhook() {
+            if(!AUTH_TOKEN) return;
+            const payload = JSON.parse(document.getElementById('ab-output').value);
+            const res = await fetch(`${BACKEND_URL}/webhook?token=${USER_TOKEN}`, {
+                method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if(data && data.status === "SUCCESS") alert(`Alert Dispatched. Handled by ${data.routed_to} endpoints.`);
+            else alert("Dispatch failed: " + (data?data.reason:"Network error"));
+            pollDashboard();
+        }
+
+        async function closeTrade(ticket, symbol) {
+            if(!confirm(`Issue EMERGENCY CLOSE for ${symbol} [Ticket: ${ticket}]?`)) return;
+            await apiCall('/api/v1/close-trade', 'POST', { ticket, symbol });
+            pollDashboard();
+        }
+
+        // ==========================================
+        // LIVE POLLING & DASHBOARD ENGINE
+        // ==========================================
+        async function pollDashboard() {
+            if (window.location.hash === '#owner' || !AUTH_TOKEN) return;
+            const data = await apiCall(`/api/v1/user-dashboard`);
+            if(!data) return; 
+
+            document.getElementById('metric-equity').innerText = `$${data.equity.toFixed(2)}`;
+            const pnlEl = document.getElementById('metric-pnl');
+            pnlEl.innerText = `${data.today_pnl >= 0 ? '+' : ''}$${data.today_pnl.toFixed(2)}`;
+            pnlEl.className = `text-2xl font-bold ${data.today_pnl >= 0 ? 'text-neon' : 'text-rose'}`;
+            document.getElementById('metric-copiers').innerText = data.active_copiers;
+            document.getElementById('metric-signals').innerText = data.total_signals_routed;
+
+            document.getElementById('profile-tier').innerText = data.subscription_status === 'ACTIVE' ? 'PRO ACTIVE' : 'FREE TIER';
+            document.getElementById('profile-tier').className = `text-[10px] px-2 py-0.5 rounded font-bold ${data.subscription_status === 'ACTIVE' ? 'bg-neon text-dark' : 'bg-rose text-white'}`;
+
+            // Tables Render Logic
+            const renderTable = (target, cols, isMini) => {
+                if(data.open_positions.length === 0) {
+                    document.getElementById(target).innerHTML = `<tr><td colspan="${cols}" class="p-8 text-center text-gray-500 italic">No active records found.</td></tr>`;
+                    return;
+                }
+                document.getElementById(target).innerHTML = data.open_positions.map(p => {
+                    const btn = `<button onclick="closeTrade('${p.ticket}', '${p.symbol}')" class="text-xs ${isMini?'text-gray-400 hover:text-rose':'bg-rose/20 text-rose px-3 py-1 rounded hover:bg-rose hover:text-white font-bold'} transition-colors">${isMini?'X':'Close'}</button>`;
+                    const side = `<span class="${isMini?'text-[10px]':'px-2 py-1 rounded text-[10px] font-bold'} ${p.side==='BUY'?(isMini?'text-neon':'bg-neon text-dark'):(isMini?'text-rose':'bg-rose text-white')}">${p.side}</span>`;
+                    const pnl = `<span class="font-bold ${p.pnl >= 0 ? 'text-neon' : 'text-rose'}">${p.pnl >= 0 ? '+' : ''}$${p.pnl.toFixed(2)}</span>`;
+                    
+                    if(isMini) return `<tr class="hover:bg-surface border-b border-border"><td class="p-4 font-bold text-sm">${p.symbol}</td><td class="p-4">${side}</td><td class="p-4">${pnl}</td><td class="p-4 text-right">${btn}</td></tr>`;
+                    return `<tr class="hover:bg-surface border-b border-border"><td class="p-4 font-mono text-xs text-gray-400">${p.ticket}</td><td class="p-4 font-bold text-white">${p.symbol}</td><td class="p-4">${side}</td><td class="p-4 text-gray-300 font-mono">${p.lot}</td><td class="p-4 text-cyan font-mono">${p.open_price}</td><td class="p-4">${pnl}</td><td class="p-4 text-right">${btn}</td></tr>`;
+                }).join('');
+            };
+            renderTable('full-positions-table', 7, false);
+            renderTable('mini-positions-table', 4, true);
+
+            document.getElementById('sub-status-page').innerText = data.subscription_status;
+            document.getElementById('sub-status-page').className = `text-2xl font-black ${data.subscription_status === 'ACTIVE' ? 'text-neon' : 'text-white'}`;
+            if(data.subscription_expiry) document.getElementById('sub-expiry-page').innerText = new Date(data.subscription_expiry * 1000).toLocaleDateString();
+        }
+
+        // ==========================================
+        // APP VIEWS GENERATION
+        // ==========================================
+        async function renderStrategies() {
+            const data = await apiCall(`/api/v1/marketplace/strategies`);
+            if(!data || data.strategies.length === 0) return document.getElementById('strategies-container').innerHTML = `<div class="col-span-full py-12 text-center text-gray-500 italic">No verified masters active in database.</div>`;
+            document.getElementById('strategies-container').innerHTML = data.strategies.map(s => `
+                <div class="bg-surface p-6 rounded-xl border border-border relative overflow-hidden group shadow-lg hover:border-cyan transition-colors">
+                    <div class="absolute top-0 right-0 p-4"><span class="text-[10px] font-bold tracking-widest bg-dark text-white px-3 py-1.5 rounded-lg border border-border">${s.subscribers_count} COPIERS</span></div>
+                    <div class="w-12 h-12 rounded-full bg-card border border-border flex items-center justify-center text-neon mb-4"><i data-lucide="bot" class="w-6 h-6"></i></div>
+                    <h4 class="font-black text-xl mb-1 text-white">${s.alias}</h4>
+                    <p class="text-xs text-cyan mb-6 uppercase tracking-wider font-bold">${s.symbol} SPECIALIST</p>
+                    <div class="grid grid-cols-3 gap-3 mb-6 text-center">
+                        <div class="bg-card p-3 rounded-lg border border-border"><p class="text-[10px] text-gray-500 uppercase font-bold mb-1">Win Rate</p><p class="font-black text-white text-base">${s.win_rate}%</p></div>
+                        <div class="bg-card p-3 rounded-lg border border-border"><p class="text-[10px] text-gray-500 uppercase font-bold mb-1">Profit F.</p><p class="font-black text-white text-base">${s.profit_factor}</p></div>
+                        <div class="bg-card p-3 rounded-lg border border-border"><p class="text-[10px] text-gray-500 uppercase font-bold mb-1">Monthly</p><p class="font-black text-neon text-base">+${s.monthly_roi}%</p></div>
+                    </div>
+                    <button onclick="subscribeCopy(${s.id})" class="w-full py-3 bg-card border border-border text-white hover:border-neon hover:text-neon rounded-lg text-sm font-bold tracking-widest uppercase transition-colors">Bind Account</button>
+                </div>
+            `).join('');
+            lucide.createIcons();
+        }
+
+        async function renderCalendar() {
+            const data = await apiCall(`/api/v1/user-dashboard`);
+            const grid = document.getElementById('calendar-grid');
+            const headers = Array.from(grid.children).slice(0, 7);
+            grid.innerHTML = ''; headers.forEach(h => grid.appendChild(h));
+            
+            if(!data || !data.calendar || data.calendar.length === 0) return grid.innerHTML += `<div class="col-span-7 text-center text-gray-500 py-12 italic text-sm">Awaiting closed trade history...</div>`;
+            
+            let totalCalPnl = 0;
+            data.calendar.forEach(day => {
+                if(day.empty) grid.innerHTML += `<div></div>`;
+                else {
+                    totalCalPnl += day.pnl;
+                    let colorClass = day.pnl > 0 ? 'bg-neon/10 text-neon border border-neon/30 hover:bg-neon/20' : day.pnl < 0 ? 'bg-rose/10 text-rose border border-rose/30 hover:bg-rose/20' : 'bg-surface text-gray-500 border border-border';
+                    grid.innerHTML += `<div class="aspect-square rounded-xl flex flex-col items-center justify-center ${colorClass} p-2 transition-colors cursor-default shadow-sm"><span class="text-[10px] opacity-60 font-bold mb-1">${day.date.split('-')[2]}</span><span class="text-sm md:text-base font-black">${day.pnl === 0 ? '-' : (day.pnl > 0 ? '+' : '') + '$'+day.pnl.toFixed(0)}</span><span class="text-[9px] opacity-70 mt-1 uppercase tracking-wider">${day.trades} TRADES</span></div>`;
+                }
+            });
+            document.getElementById('cal-net-pnl').innerText = `${totalCalPnl >= 0 ? '+' : ''}$${totalCalPnl.toFixed(2)}`;
+            document.getElementById('cal-net-pnl').className = `text-xl font-bold ${totalCalPnl >= 0 ? 'text-neon' : 'text-rose'}`;
+        }
+
+        async function saveApiKeys() {
+            const payload = { exchange: document.getElementById('api-exchange').value, api_key: document.getElementById('api-key').value, api_secret: document.getElementById('api-secret').value };
+            if(!payload.api_key || !payload.api_secret) return alert("Fields cannot be empty.");
+            const res = await apiCall('/api/v1/save-keys', 'POST', payload);
+            if(res) alert("Credentials encrypted with AES-256 and saved to SQLite Vault.");
+        }
+
+        async function loadPaymentSettings() {
+            const data = await apiCall('/api/v1/payment-settings');
+            if(data) { document.getElementById('addr-trc20').value = data.usdt_trc20 || 'Txxxxxxxxxxxxxxxxxxxxxxx'; document.getElementById('addr-bep20').value = data.usdt_bep20 || '0xXXXXXXXXXXXXXXXXXXXXXX'; }
+        }
+
+        async function submitPayment() {
+            const txid = document.getElementById('pay-txid').value;
+            const plan = document.getElementById('pay-plan').value;
+            if(!txid) return alert("TXID is required for ledger verification.");
+            const res = await apiCall('/api/v1/submit-payment', 'POST', { txid, plan });
+            if(res) { alert("Verification request dispatched to Master Node."); document.getElementById('pay-txid').value = ''; }
+        }
+
+        async function subscribeCopy(strategyId) {
+            if(!AUTH_TOKEN) return;
+            const res = await apiCall('/api/v1/subscribe-copy', 'POST', { strategy_id: strategyId });
+            if(res) { alert("Strategy Bound successfully. Orders are now routing to your connected node."); renderStrategies(); }
+        }
+
+        // ==========================================
+        // MASTER ADMIN SUITE (Bypasses regular auth)
+        // ==========================================
+        async function adminLogin() {
+            const pass = document.getElementById('admin-pass').value;
+            const res = await fetch(`${BACKEND_URL}/api/v1/admin/login`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pass })
+            });
+            const data = await res.json();
+            if (res.ok && data.token) {
+                ADMIN_TOKEN = data.token; localStorage.setItem('rvx_admin_token', ADMIN_TOKEN); handleRoute();
+            } else alert("Invalid Master Hash.");
+        }
+
+        function logoutAdmin() {
+            ADMIN_TOKEN = ''; localStorage.removeItem('rvx_admin_token'); window.location.hash = '#webhooks';
+        }
+
+        async function loadAdminData() {
+            const payments = await apiCall('/api/v1/admin/pending-payments', 'GET', null, true);
+            const pList = document.getElementById('pending-payments-list');
+            if(payments && payments.data.length > 0) {
+                pList.innerHTML = payments.data.map(p => `
+                    <div class="flex justify-between items-center p-4 bg-surface rounded-lg border border-border shadow-sm">
+                        <div class="overflow-hidden"><p class="text-xs font-bold text-white truncate mb-1">${p.email}</p><p class="text-[10px] text-gray-500 font-mono truncate w-40">${p.txid}</p></div>
+                        <div class="flex flex-col gap-2 shrink-0">
+                            <button onclick="approvePayment(${p.id})" class="text-[10px] font-bold uppercase tracking-wider bg-neon/20 text-neon border border-neon/50 px-3 py-1.5 rounded hover:bg-neon hover:text-dark transition-colors">Approve 30D</button>
+                            <button onclick="rejectPayment(${p.id})" class="text-[10px] font-bold uppercase tracking-wider bg-rose/10 text-rose border border-rose/30 px-3 py-1.5 rounded hover:bg-rose hover:text-white transition-colors">Reject Hash</button>
+                        </div>
+                    </div>`).join('');
+            } else pList.innerHTML = '<p class="text-sm text-gray-500 italic text-center mt-10">0 pending verifications in database.</p>';
+
+            const eaInfo = await apiCall('/api/v1/admin/ea-info', 'GET', null, true);
+            if(eaInfo) {
+                const btn = document.getElementById('btn-killswitch'), txt = document.getElementById('ks-text');
+                if(eaInfo.killswitch) { btn.classList.replace('bg-rose', 'bg-red-800'); txt.innerText = 'KILL SWITCH ENGAGED'; } 
+                else { btn.classList.replace('bg-red-800', 'bg-rose'); txt.innerText = 'ENGAGE SYSTEM KILL SWITCH'; }
+            }
+
+            const users = await apiCall('/api/v1/admin/users', 'GET', null, true);
+            if(users && users.data.length > 0) {
+                document.getElementById('user-directory-table').innerHTML = users.data.map(u => `
+                    <tr class="hover:bg-surface border-b border-border transition-colors">
+                        <td class="p-4 text-xs font-bold text-white">${u.email}</td>
+                        <td class="p-4 font-mono text-[10px] text-cyan">${u.user_token}</td>
+                        <td class="p-4"><span class="text-[10px] font-black uppercase tracking-widest px-2 py-1 rounded ${u.status==='ACTIVE'?'bg-neon/20 text-neon':'bg-rose/20 text-rose'}">${u.status}</span></td>
+                        <td class="p-4 text-[10px] text-gray-400 font-bold uppercase tracking-widest">${u.subscription_tier} (${u.subscription_status})</td>
+                        <td class="p-4 flex gap-2 justify-end">
+                            <button onclick="toggleUserStatus(${u.id})" class="text-[10px] font-bold uppercase tracking-wider bg-card border border-border px-3 py-1.5 rounded hover:text-white hover:border-gray-500 transition-colors">Toggle</button>
+                            <button onclick="extendUserSub(${u.id})" class="text-[10px] font-bold uppercase tracking-wider bg-cyan/10 text-cyan border border-cyan/30 px-3 py-1.5 rounded hover:bg-cyan hover:text-dark transition-colors">+30 Days</button>
+                        </td>
+                    </tr>`).join('');
+            } else {
+                document.getElementById('user-directory-table').innerHTML = `<tr><td colspan="5" class="p-8 text-center text-gray-500 italic">Database directory is empty.</td></tr>`;
+            }
+        }
+
+        async function toggleKillSwitch() { await apiCall('/api/v1/admin/toggle-killswitch', 'POST', {}, true); loadAdminData(); }
+        async function changeAdminPassword() {
+            const pass = document.getElementById('new-admin-pass').value;
+            if(!pass) return;
+            const res = await apiCall('/api/v1/admin/change-password', 'POST', { password: pass }, true);
+            if(res) { alert("Core Hash updated. Security exit initiated."); logoutAdmin(); }
+        }
+        async function approvePayment(id) { await apiCall('/api/v1/admin/approve-payment', 'POST', {id}, true); loadAdminData(); }
+        async function rejectPayment(id) { await apiCall('/api/v1/admin/reject-payment', 'POST', {id}, true); loadAdminData(); }
+        async function toggleUserStatus(id) { await apiCall('/api/v1/admin/user/toggle', 'POST', {id}, true); loadAdminData(); }
+        async function extendUserSub(id) { await apiCall('/api/v1/admin/user/extend', 'POST', {id}, true); loadAdminData(); }
+
+    </script>
+</body>
+</html>
