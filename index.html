@@ -1,257 +1,32 @@
-//+------------------------------------------------------------------+
-//|                                              RovexBridgeEA.mq5   |
-//|                             Copyright 2024, Production Ready     |
-//|                                             No DLL Dependencies  |
-//+------------------------------------------------------------------+
-#property copyright "Rovex Solutions"
-#property link      "https://rovex.example.com"
-#property version   "2.00"
-
-#include <Trade\Trade.mqh>
-
-//--- Input parameters (Wired directly to the FastAPI Backend)
-input string InpServerURL = "http://127.0.0.1:8000"; 
-input string InpUserToken = "RVX_MASTER_001";           
-input int    InpCheckTimer = 1000;                   
-input ulong  InpMagicNumber = 882910;                
-input double InpSlippage = 3.0;                      
-
-CTrade trade;
-int telemetryCounter = 0; // Throttle telemetry to not spam the server
-
-//+------------------------------------------------------------------+
-//| Expert initialization function                                   |
-//+------------------------------------------------------------------+
-int OnInit()
-{
-    trade.SetExpertMagicNumber(InpMagicNumber);
-    trade.SetDeviationInPoints((ulong)InpSlippage);
-    trade.SetTypeFilling(ORDER_FILLING_IOC);
-    
-    // Core Background Loop Setup
-    EventSetMillisecondTimer(InpCheckTimer);
-    
-    Print("RovexBridgeEA Active. Bound to Backend: ", InpServerURL, " | User: ", InpUserToken);
-    return(INIT_SUCCEEDED);
-}
-
-//+------------------------------------------------------------------+
-//| Expert deinitialization function                                 |
-//+------------------------------------------------------------------+
-void OnDeinit(const int reason)
-{
-    EventKillTimer();
-    Print("RovexBridgeEA Shutdown Sequence Completed.");
-}
-
-//+------------------------------------------------------------------+
-//| Master Event Loop (Polling Signals & Syncing Telemetry)          |
-//+------------------------------------------------------------------+
-void OnTimer()
-{
-    // 1. POLL FOR PENDING SIGNALS
-    char post[], result[];
-    string headers;
-    string url = InpServerURL + "/api/v1/get-mt5-signals?token=" + InpUserToken;
-    
-    int res = WebRequest("GET", url, NULL, NULL, 5000, post, 0, result, headers);
-    if (res == 200)
-    {
-        string json = CharArrayToString(result);
-        if (StringFind(json, "\"status\":\"SIGNAL\"") >= 0)
-        {
-            Print("EXECUTING SIGNAL: ", json);
-            ExecuteSignal(json);
-        }
-    }
-
-    // 2. PERIODIC TELEMETRY SYNC (Runs every ~3 seconds)
-    telemetryCounter++;
-    if(telemetryCounter >= (3000 / InpCheckTimer)) 
-    {
-        SyncLivePositionsToBackend();
-        telemetryCounter = 0;
-    }
-}
-
-//+------------------------------------------------------------------+
-//| Market Execution Engine (Native JSON String Parsing)             |
-//+------------------------------------------------------------------+
-void ExecuteSignal(string jsonStr)
-{
-    string action = ExtractJsonString(jsonStr, "\"action\"");
-    string symbol = ExtractJsonString(jsonStr, "\"symbol\"");
-    double lot = ExtractJsonDouble(jsonStr, "\"lot\"");
-    
-    if (symbol == "" || action == "") return;
-    SymbolSelect(symbol, true);
-    
-    if (action == "BUY")
-    {
-        double ask = SymbolInfoDouble(symbol, SYMBOL_ASK);
-        if(!trade.Buy(lot, symbol, ask, 0.0, 0.0)) Print("Buy Failed: ", trade.ResultRetcodeDescription());
-    }
-    else if (action == "SELL")
-    {
-        double bid = SymbolInfoDouble(symbol, SYMBOL_BID);
-        if(!trade.Sell(lot, symbol, bid, 0.0, 0.0)) Print("Sell Failed: ", trade.ResultRetcodeDescription());
-    }
-    else if (action == "CLOSE")
-    {
-        // Close specific ticket if provided by UI UI emergency close
-        string targetTicket = ExtractJsonString(jsonStr, "\"ticket\"");
-        if (targetTicket != "") 
-        {
-            ulong tkt = (ulong)StringToInteger(targetTicket);
-            if(PositionSelectByTicket(tkt)) trade.PositionClose(tkt);
-            return;
-        }
-
-        // Close ALL matching symbol positions
-        for (int i = PositionsTotal() - 1; i >= 0; i--)
-        {
-            if (PositionSelectByTicket(PositionGetTicket(i)))
-            {
-                if (PositionGetString(POSITION_SYMBOL) == symbol)
-                {
-                    trade.PositionClose(PositionGetTicket(i));
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rovex Bridge | Production Console</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: { dark: '#0d0e11', surface: '#121316', card: '#18191e', border: '#22242b', neon: '#E2FD52', cyan: '#38BDF8', rose: '#F43F5E' }
                 }
             }
         }
-    }
-}
-
-//+------------------------------------------------------------------+
-//| Deal History Listener (Instant Closed Trade Reporting)           |
-//+------------------------------------------------------------------+
-void OnTradeTransaction(const MqlTradeTransaction& trans, const MqlTradeRequest& request, const MqlTradeResult& result)
-{
-    if(trans.type == TRADE_TRANSACTION_DEAL_ADD)
-    {
-        ulong ticket = trans.deal;
-        if(HistoryDealSelect(ticket))
-        {
-            long entryType = HistoryDealGetInteger(ticket, DEAL_ENTRY);
-            
-            // Deal is an OUT -> Position closed -> Report to Dashboard PnL Matrix
-            if(entryType == DEAL_ENTRY_OUT) 
-            {
-                string symbol = HistoryDealGetString(ticket, DEAL_SYMBOL);
-                double lot = HistoryDealGetDouble(ticket, DEAL_VOLUME);
-                double closePrice = HistoryDealGetDouble(ticket, DEAL_PRICE);
-                double pnl = HistoryDealGetDouble(ticket, DEAL_PROFIT) + HistoryDealGetDouble(ticket, DEAL_SWAP) + HistoryDealGetDouble(ticket, DEAL_COMMISSION);
-                long dealType = HistoryDealGetInteger(ticket, DEAL_TYPE);
-                string side = (dealType == DEAL_TYPE_BUY) ? "BUY_CLOSE" : "SELL_CLOSE"; 
-                
-                string payload = "{";
-                payload += "\"token\":\"" + InpUserToken + "\",";
-                payload += "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ",";
-                payload += "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",";
-                payload += "\"trades\":[{";
-                payload += "\"ticket\":\"" + IntegerToString(ticket) + "\",";
-                payload += "\"symbol\":\"" + symbol + "\",";
-                payload += "\"side\":\"" + side + "\",";
-                payload += "\"lot\":" + DoubleToString(lot, 2) + ",";
-                payload += "\"open_price\":0.0,";
-                payload += "\"close_price\":" + DoubleToString(closePrice, 5) + ",";
-                payload += "\"pnl\":" + DoubleToString(pnl, 2) + ",";
-                payload += "\"status\":\"CLOSED\"";
-                payload += "}]}";
-
-                SendTelemetry(payload);
-            }
-        }
-    }
-}
-
-//+------------------------------------------------------------------+
-//| Batches open positions to construct JSON array payload           |
-//+------------------------------------------------------------------+
-void SyncLivePositionsToBackend()
-{
-    string payload = "{";
-    payload += "\"token\":\"" + InpUserToken + "\",";
-    payload += "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ",";
-    payload += "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ",";
-    payload += "\"trades\":[";
-    
-    int total = PositionsTotal();
-    for(int i = 0; i < total; i++)
-    {
-        ulong ticket = PositionGetTicket(i);
-        if(ticket > 0)
-        {
-            string symbol = PositionGetString(POSITION_SYMBOL);
-            long type = PositionGetInteger(POSITION_TYPE);
-            string side = (type == POSITION_TYPE_BUY) ? "BUY" : "SELL";
-            double lot = PositionGetDouble(POSITION_VOLUME);
-            double open_price = PositionGetDouble(POSITION_PRICE_OPEN);
-            double close_price = PositionGetDouble(POSITION_PRICE_CURRENT);
-            double pnl = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
-            
-            payload += "{";
-            payload += "\"ticket\":\"" + IntegerToString(ticket) + "\",";
-            payload += "\"symbol\":\"" + symbol + "\",";
-            payload += "\"side\":\"" + side + "\",";
-            payload += "\"lot\":" + DoubleToString(lot, 2) + ",";
-            payload += "\"open_price\":" + DoubleToString(open_price, 5) + ",";
-            payload += "\"close_price\":" + DoubleToString(close_price, 5) + ",";
-            payload += "\"pnl\":" + DoubleToString(pnl, 2) + ",";
-            payload += "\"status\":\"OPEN\"";
-            payload += "}";
-            
-            if(i < total - 1) payload += ",";
-        }
-    }
-    payload += "]}";
-    
-    SendTelemetry(payload);
-}
-
-void SendTelemetry(string jsonPayload)
-{
-    string url = InpServerURL + "/api/v1/report-mt5-trade";
-    char post[], result[];
-    StringToCharArray(jsonPayload, post, 0, StringLen(jsonPayload), CP_UTF8);
-    string headers = "Content-Type: application/json\r\n";
-    WebRequest("POST", url, headers, 3000, post, result, headers);
-}
-
-//+------------------------------------------------------------------+
-//| NATIVE JSON STRING EXTRACTOR (Zero DLL Required)                 |
-//+------------------------------------------------------------------+
-string ExtractJsonString(string json, string key)
-{
-    int keyPos = StringFind(json, key);
-    if (keyPos < 0) return "";
-    int colonPos = StringFind(json, ":", keyPos);
-    int quote1 = StringFind(json, "\"", colonPos);
-    int quote2 = StringFind(json, "\"", quote1 + 1);
-    if (quote1 >= 0 && quote2 > quote1)
-    {
-        return StringSubstr(json, quote1 + 1, quote2 - quote1 - 1);
-    }
-    return "";
-}
-
-double ExtractJsonDouble(string json, string key)
-{
-    int keyPos = StringFind(json, key);
-    if (keyPos < 0) return 0.0;
-    int colonPos = StringFind(json, ":", keyPos);
-    int commaPos = StringFind(json, ",", colonPos);
-    int bracketPos = StringFind(json, "}", colonPos);
-    int endPos = commaPos;
-    if (endPos < 0 || (bracketPos >= 0 && bracketPos < endPos)) endPos = bracketPos;
-    if (colonPos >= 0 && endPos > colonPos)
-    {
-        string valStr = StringSubstr(json, colonPos + 1, endPos - colonPos - 1);
-        StringReplace(valStr, " ", ""); 
-        return StringToDouble(valStr);
-    }
-    return 0.0;
-}
-//+------------------------------------------------------------------+    </style>
+    </script>
+    <style>
+        body { background-color: #0d0e11; color: #ffffff; font-family: system-ui, -apple-system, sans-serif; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #121316; }
+        ::-webkit-scrollbar-thumb { background: #22242b; border-radius: 4px; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .glass-input { background: #121316; border: 1px solid #22242b; color: white; transition: all 0.2s; }
+        .glass-input:focus { border-color: #E2FD52; outline: none; }
+        .btn-primary { background: #E2FD52; color: #0d0e11; font-weight: bold; transition: all 0.2s; }
+        .btn-primary:hover { box-shadow: 0 0 15px rgba(226, 253, 82, 0.4); }
+    </style>
 </head>
 <body class="h-screen flex overflow-hidden">
 
@@ -261,108 +36,129 @@ double ExtractJsonDouble(string json, string key)
             <div class="w-8 h-8 rounded-lg bg-neon flex items-center justify-center text-dark font-black text-xl">R</div>
             <h1 class="text-xl font-bold tracking-wider">ROVEX</h1>
         </div>
-        
         <nav class="flex-1 py-4 flex flex-col gap-1 px-3" id="main-nav">
             <a href="#webhooks" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="webhooks">
                 <i data-lucide="zap" class="w-5 h-5"></i> Webhooks & Alerts
             </a>
-            <a href="#copytrading" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="copytrading">
-                <i data-lucide="users" class="w-5 h-5"></i> Copy Trading
+            <a href="#copy" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="copy">
+                <i data-lucide="users" class="w-5 h-5"></i> Copy Marketplace
             </a>
             <a href="#calendar" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="calendar">
-                <i data-lucide="calendar" class="w-5 h-5"></i> PnL Calendar
+                <i data-lucide="calendar" class="w-5 h-5"></i> PnL Heatmap
             </a>
             <a href="#positions" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="positions">
                 <i data-lucide="bar-chart-2" class="w-5 h-5"></i> Live Positions
             </a>
-            <a href="#apikeys" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="apikeys">
+            <a href="#keys" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="keys">
                 <i data-lucide="key" class="w-5 h-5"></i> API Keys Vault
             </a>
             <a href="#subscriptions" class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-card text-gray-400 hover:text-white transition-colors" data-target="subscriptions">
                 <i data-lucide="credit-card" class="w-5 h-5"></i> Subscriptions
             </a>
         </nav>
-        
         <div class="p-4 border-t border-border">
             <div class="bg-card rounded-lg p-3 border border-border">
-                <p class="text-xs text-gray-400 mb-1">Status</p>
+                <p class="text-xs text-gray-400 mb-1">Node Connectivity</p>
                 <div class="flex items-center gap-2">
-                    <span class="w-2 h-2 rounded-full bg-neon animate-pulse"></span>
-                    <span class="text-sm font-medium text-white">Engine Online</span>
+                    <span id="node-status-dot" class="w-2 h-2 rounded-full bg-rose animate-pulse"></span>
+                    <span id="node-status-text" class="text-sm font-medium text-white">Connecting...</span>
                 </div>
                 <div class="text-[10px] text-gray-500 mt-2 flex justify-between">
-                    <span>Latency:</span> <span id="ui-latency" class="text-cyan">12ms</span>
+                    <span>VPS Latency:</span> <span id="ui-latency" class="text-cyan">-- ms</span>
                 </div>
             </div>
-            <a href="#owner" class="mt-4 block text-center text-xs text-gray-600 hover:text-neon transition-colors">Admin Area</a>
+            <a href="#owner" class="mt-4 block text-center text-xs text-gray-600 hover:text-neon transition-colors">Master Owner Suite</a>
         </div>
     </aside>
 
     <!-- Main Content -->
     <main class="flex-1 h-full overflow-y-auto bg-dark relative p-8">
         
-        <!-- Standard App Views -->
         <div id="standard-views">
             <!-- Header Metrics -->
-            <div class="grid grid-cols-3 gap-6 mb-8">
+            <div class="grid grid-cols-4 gap-4 mb-8">
                 <div class="bg-card p-5 rounded-xl border border-border">
                     <p class="text-gray-400 text-sm mb-1">Total Equity</p>
-                    <h2 class="text-3xl font-bold" id="metric-equity">$0.00</h2>
+                    <h2 class="text-2xl font-bold" id="metric-equity">$0.00</h2>
                 </div>
                 <div class="bg-card p-5 rounded-xl border border-border">
                     <p class="text-gray-400 text-sm mb-1">Today's PnL</p>
-                    <h2 class="text-3xl font-bold text-neon" id="metric-pnl">+$0.00</h2>
+                    <h2 class="text-2xl font-bold" id="metric-pnl">$0.00</h2>
                 </div>
                 <div class="bg-card p-5 rounded-xl border border-border">
-                    <p class="text-gray-400 text-sm mb-1">Active Positions</p>
-                    <h2 class="text-3xl font-bold text-cyan" id="metric-positions">0</h2>
+                    <p class="text-gray-400 text-sm mb-1">Active Copiers</p>
+                    <h2 class="text-2xl font-bold text-cyan" id="metric-copiers">0</h2>
+                </div>
+                <div class="bg-card p-5 rounded-xl border border-border">
+                    <p class="text-gray-400 text-sm mb-1">Signals Routed</p>
+                    <h2 class="text-2xl font-bold text-neon" id="metric-signals">0</h2>
                 </div>
             </div>
 
-            <!-- View: Webhooks -->
+            <!-- View: Webhooks & Alerts -->
             <div id="view-webhooks" class="tab-content">
                 <div class="bg-card border border-border rounded-xl p-6 mb-6">
-                    <h3 class="text-lg font-bold mb-4 flex items-center gap-2"><i data-lucide="zap" class="text-neon w-5 h-5"></i> TradingView Webhook URL</h3>
+                    <h3 class="text-lg font-bold mb-4 flex items-center gap-2"><i data-lucide="zap" class="text-neon w-5 h-5"></i> Dedicated Webhook URL</h3>
                     <div class="flex gap-4">
-                        <input type="text" id="webhook-url" readonly class="glass-input flex-1 rounded-lg px-4 py-2 font-mono text-sm text-cyan" value="http://YOUR_VPS_IP:8000/webhook">
+                        <input type="text" id="webhook-url" readonly class="glass-input flex-1 rounded-lg px-4 py-2 font-mono text-sm text-cyan">
                         <button onclick="copyToClipboard('webhook-url')" class="btn-primary px-4 py-2 rounded-lg flex items-center gap-2 text-sm"><i data-lucide="copy" class="w-4 h-4"></i> Copy</button>
                     </div>
-                    <div class="mt-6 bg-surface p-4 rounded-lg border border-border">
-                        <p class="text-sm text-gray-400 mb-2">Example TV Alert Message (JSON):</p>
-                        <pre class="font-mono text-xs text-gray-300 overflow-x-auto">
-{
-  "token": "YOUR_ROVEX_TOKEN",
-  "symbol": "EURUSD",
-  "action": "BUY",
-  "lot": 0.1,
-  "sl": 1.0850,
-  "tp": 1.0950
-}</pre>
+                </div>
+                <div class="grid grid-cols-2 gap-6 mb-6">
+                    <div class="bg-card border border-border rounded-xl p-6">
+                        <h3 class="text-lg font-bold mb-4">Interactive Alert Builder</h3>
+                        <div class="grid grid-cols-2 gap-4 mb-4">
+                            <div>
+                                <label class="block text-xs text-gray-400 mb-1">Action</label>
+                                <select id="ab-action" onchange="generateAlertJSON()" class="glass-input w-full rounded-lg px-3 py-2 text-sm"><option value="BUY">BUY</option><option value="SELL">SELL</option><option value="CLOSE">CLOSE</option></select>
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-400 mb-1">Symbol</label>
+                                <input type="text" id="ab-symbol" onkeyup="generateAlertJSON()" value="EURUSD" class="glass-input w-full rounded-lg px-3 py-2 text-sm">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-400 mb-1">Lot Size</label>
+                                <input type="number" id="ab-lot" onkeyup="generateAlertJSON()" value="0.1" step="0.01" class="glass-input w-full rounded-lg px-3 py-2 text-sm">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-400 mb-1">Platform</label>
+                                <select class="glass-input w-full rounded-lg px-3 py-2 text-sm"><option>MT5 Native</option><option>Bybit / Binance</option></select>
+                            </div>
+                        </div>
+                        <label class="block text-xs text-gray-400 mb-1">Generated JSON Payload</label>
+                        <textarea id="ab-output" readonly class="glass-input w-full rounded-lg px-4 py-3 font-mono text-xs text-cyan h-32 mb-4"></textarea>
+                        <button onclick="sendTestWebhook()" class="btn-primary w-full py-2 rounded-lg text-sm flex justify-center items-center gap-2"><i data-lucide="send" class="w-4 h-4"></i> Send Real Alert</button>
+                    </div>
+                    <div class="bg-card border border-border rounded-xl overflow-hidden flex flex-col">
+                        <div class="p-6 border-b border-border"><h3 class="text-lg font-bold">Live Overview</h3></div>
+                        <div class="flex-1 overflow-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-surface text-xs uppercase text-gray-400"><th class="p-4">Symbol</th><th class="p-4">Side</th><th class="p-4">PnL</th><th class="p-4">Action</th></tr>
+                                </thead>
+                                <tbody id="mini-positions-table" class="text-sm divide-y divide-border">
+                                    <tr><td colspan="4" class="p-4 text-center text-gray-500">Connecting to server...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
             </div>
 
-            <!-- View: Copy Trading -->
-            <div id="view-copytrading" class="tab-content">
-                <h3 class="text-xl font-bold mb-4">Marketplace</h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6" id="strategies-container">
-                    <!-- Rendered via JS -->
+            <!-- View: Copy Marketplace -->
+            <div id="view-copy" class="tab-content">
+                <h3 class="text-xl font-bold mb-4">Master Strategies</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="strategies-container">
+                    <p class="text-gray-500 col-span-full">Loading live marketplace data...</p>
                 </div>
             </div>
 
-            <!-- View: Calendar -->
+            <!-- View: PnL Heatmap -->
             <div id="view-calendar" class="tab-content">
                 <div class="bg-card border border-border rounded-xl p-6">
-                    <h3 class="text-lg font-bold mb-6">Monthly PnL Heatmap</h3>
+                    <h3 class="text-lg font-bold mb-6 flex items-center gap-2"><i data-lucide="calendar" class="text-neon"></i> Real-time PnL Heatmap</h3>
                     <div class="grid grid-cols-7 gap-3 text-center" id="calendar-grid">
-                        <div class="text-xs font-bold text-gray-500 pb-2">Sun</div>
-                        <div class="text-xs font-bold text-gray-500 pb-2">Mon</div>
-                        <div class="text-xs font-bold text-gray-500 pb-2">Tue</div>
-                        <div class="text-xs font-bold text-gray-500 pb-2">Wed</div>
-                        <div class="text-xs font-bold text-gray-500 pb-2">Thu</div>
-                        <div class="text-xs font-bold text-gray-500 pb-2">Fri</div>
-                        <div class="text-xs font-bold text-gray-500 pb-2">Sat</div>
-                        <!-- Rendered via JS -->
+                        <div class="text-xs font-bold text-gray-500 pb-2">Mon</div><div class="text-xs font-bold text-gray-500 pb-2">Tue</div><div class="text-xs font-bold text-gray-500 pb-2">Wed</div><div class="text-xs font-bold text-gray-500 pb-2">Thu</div><div class="text-xs font-bold text-gray-500 pb-2">Fri</div><div class="text-xs font-bold text-gray-500 pb-2">Sat</div><div class="text-xs font-bold text-gray-500 pb-2">Sun</div>
                     </div>
                 </div>
             </div>
@@ -373,31 +169,24 @@ double ExtractJsonDouble(string json, string key)
                     <table class="w-full text-left border-collapse">
                         <thead>
                             <tr class="bg-surface border-b border-border text-xs uppercase text-gray-400">
-                                <th class="p-4">Symbol</th>
-                                <th class="p-4">Side</th>
-                                <th class="p-4">Lot</th>
-                                <th class="p-4">Open Price</th>
-                                <th class="p-4">Current PnL</th>
+                                <th class="p-4">Ticket</th><th class="p-4">Symbol</th><th class="p-4">Side</th><th class="p-4">Lot</th><th class="p-4">Open Price</th><th class="p-4">Current PnL</th><th class="p-4">Action</th>
                             </tr>
                         </thead>
-                        <tbody id="positions-table" class="text-sm divide-y divide-border">
-                            <!-- Rendered via JS -->
+                        <tbody id="full-positions-table" class="text-sm divide-y divide-border">
+                            <tr><td colspan="7" class="p-8 text-center text-gray-500">Syncing live positions from broker...</td></tr>
                         </tbody>
                     </table>
                 </div>
             </div>
 
             <!-- View: API Keys -->
-            <div id="view-apikeys" class="tab-content">
-                <div class="bg-card border border-border rounded-xl p-6 max-w-2xl">
-                    <h3 class="text-lg font-bold mb-4">Crypto Exchange Credentials</h3>
+            <div id="view-keys" class="tab-content">
+                <div class="bg-card border border-border rounded-xl p-6 max-w-2xl mx-auto">
+                    <h3 class="text-lg font-bold mb-4">Secure Exchange Credentials</h3>
                     <div class="space-y-4">
                         <div>
-                            <label class="block text-xs text-gray-400 mb-1">Exchange</label>
-                            <select id="api-exchange" class="glass-input w-full rounded-lg px-4 py-2">
-                                <option value="BINANCE">Binance</option>
-                                <option value="BYBIT">Bybit</option>
-                            </select>
+                            <label class="block text-xs text-gray-400 mb-1">Exchange Platform</label>
+                            <select id="api-exchange" class="glass-input w-full rounded-lg px-4 py-2"><option value="BINANCE">Binance</option><option value="BYBIT">Bybit</option></select>
                         </div>
                         <div>
                             <label class="block text-xs text-gray-400 mb-1">API Key</label>
@@ -407,25 +196,33 @@ double ExtractJsonDouble(string json, string key)
                             <label class="block text-xs text-gray-400 mb-1">API Secret</label>
                             <input type="password" id="api-secret" class="glass-input w-full rounded-lg px-4 py-2" placeholder="Enter API Secret">
                         </div>
-                        <button onclick="saveApiKeys()" class="btn-primary w-full py-2.5 rounded-lg mt-2">Save Keys Securely</button>
+                        <button onclick="saveApiKeys()" class="btn-primary w-full py-2.5 rounded-lg mt-2">Encrypt & Save Keys</button>
                     </div>
                 </div>
             </div>
 
             <!-- View: Subscriptions -->
             <div id="view-subscriptions" class="tab-content">
-                <div class="bg-card border border-border rounded-xl p-6">
-                    <h3 class="text-lg font-bold mb-4 flex items-center gap-2"><i data-lucide="shield-check" class="text-neon"></i> Premium Access</h3>
-                    <div class="p-4 bg-surface rounded-lg border border-border mb-6">
-                        <p class="text-sm text-gray-400">Current Status: <span class="text-white font-bold" id="sub-status">FREE TIER</span></p>
+                <div class="bg-card border border-border rounded-xl p-6 max-w-2xl mx-auto">
+                    <h3 class="text-lg font-bold mb-4 flex items-center gap-2"><i data-lucide="shield-check" class="text-neon"></i> Subscription Checkout</h3>
+                    <div class="p-4 bg-surface rounded-lg border border-border mb-6 flex justify-between items-center">
+                        <div><p class="text-sm text-gray-400">Current Status</p><p class="text-lg text-white font-bold" id="sub-status">Fetching...</p></div>
+                        <div class="text-right"><p class="text-sm text-gray-400">Expiry</p><p class="text-sm text-white font-mono" id="sub-expiry">--</p></div>
                     </div>
-                    <h4 class="font-bold mb-3">Submit Payment (USDT)</h4>
-                    <div class="space-y-4 max-w-md">
-                        <div class="p-3 bg-surface border border-border rounded-lg text-xs font-mono">
-                            TRC20: <span class="text-cyan">Txxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</span>
+                    <div class="grid grid-cols-2 gap-4 mb-6">
+                        <div class="p-4 bg-surface border border-border rounded-lg">
+                            <p class="text-xs text-gray-400 mb-1">USDT (TRC20)</p>
+                            <div class="flex gap-2"><input type="text" id="addr-trc20" readonly class="bg-transparent text-cyan text-xs w-full outline-none"><button onclick="copyToClipboard('addr-trc20')" class="text-neon"><i data-lucide="copy" class="w-4 h-4"></i></button></div>
                         </div>
-                        <input type="text" id="pay-txid" class="glass-input w-full rounded-lg px-4 py-2 text-sm" placeholder="Paste Transaction ID (TXID) here">
-                        <button onclick="submitPayment()" class="btn-primary w-full py-2.5 rounded-lg text-sm">Submit for Verification</button>
+                        <div class="p-4 bg-surface border border-border rounded-lg">
+                            <p class="text-xs text-gray-400 mb-1">USDT (BEP20)</p>
+                            <div class="flex gap-2"><input type="text" id="addr-bep20" readonly class="bg-transparent text-cyan text-xs w-full outline-none"><button onclick="copyToClipboard('addr-bep20')" class="text-neon"><i data-lucide="copy" class="w-4 h-4"></i></button></div>
+                        </div>
+                    </div>
+                    <h4 class="font-bold mb-3">Verify Payment</h4>
+                    <div class="space-y-4">
+                        <input type="text" id="pay-txid" class="glass-input w-full rounded-lg px-4 py-2 text-sm" placeholder="Paste Transaction Hash (TXID)">
+                        <button onclick="submitPayment()" class="btn-primary w-full py-2.5 rounded-lg text-sm font-bold">Submit for Verification</button>
                     </div>
                 </div>
             </div>
@@ -433,108 +230,75 @@ double ExtractJsonDouble(string json, string key)
 
         <!-- Hidden Owner Suite -->
         <div id="owner-views" class="hidden">
-            <!-- Owner Login -->
             <div id="owner-login" class="flex items-center justify-center h-[80vh]">
                 <div class="bg-card border border-border rounded-xl p-8 w-96 text-center shadow-2xl">
-                    <div class="w-12 h-12 bg-rose rounded-full mx-auto mb-4 flex items-center justify-center">
-                        <i data-lucide="lock" class="text-white"></i>
-                    </div>
+                    <div class="w-12 h-12 bg-rose rounded-full mx-auto mb-4 flex items-center justify-center"><i data-lucide="lock" class="text-white"></i></div>
                     <h2 class="text-xl font-bold mb-6">Master Override</h2>
                     <input type="password" id="admin-pass" class="glass-input w-full rounded-lg px-4 py-2 mb-4 text-center" placeholder="Admin Password">
                     <button onclick="adminLogin()" class="w-full bg-rose text-white font-bold py-2.5 rounded-lg hover:bg-red-600 transition-colors">Authenticate</button>
                 </div>
             </div>
 
-            <!-- Owner Dashboard -->
             <div id="owner-panel" class="hidden">
                 <div class="flex justify-between items-center mb-8">
-                    <h2 class="text-2xl font-bold text-rose">Admin Suite</h2>
+                    <h2 class="text-2xl font-bold text-rose">Admin Control Center</h2>
                     <div class="flex gap-4">
-                        <button onclick="toggleKillSwitch()" id="btn-killswitch" class="px-4 py-2 bg-rose text-white rounded-lg font-bold flex items-center gap-2"><i data-lucide="alert-triangle" class="w-4 h-4"></i> ENGAGE KILL SWITCH</button>
-                        <button onclick="logoutAdmin()" class="px-4 py-2 bg-surface border border-border rounded-lg">Exit</button>
+                        <button onclick="toggleKillSwitch()" id="btn-killswitch" class="px-4 py-2 bg-rose text-white rounded-lg font-bold flex items-center gap-2"><i data-lucide="alert-triangle" class="w-4 h-4"></i> <span id="ks-text">ENGAGE KILL SWITCH</span></button>
+                        <button onclick="logoutAdmin()" class="px-4 py-2 bg-surface border border-border rounded-lg">Exit Suite</button>
                     </div>
                 </div>
 
-                <div class="grid grid-cols-2 gap-6">
-                    <!-- EA Management -->
-                    <div class="bg-card border border-border rounded-xl p-6">
-                        <h3 class="text-lg font-bold mb-4">Dynamic EA Manager</h3>
-                        <p class="text-sm text-gray-400 mb-2">Active Build: <span id="active-ea-name" class="text-cyan">None</span></p>
-                        <input type="file" id="ea-file" accept=".ex5,.mq5" class="text-sm mb-4 block w-full file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-surface file:text-white hover:file:bg-border">
-                        <button onclick="uploadEA()" class="btn-primary px-4 py-2 rounded-lg text-sm">Upload Binary</button>
-                    </div>
-
-                    <!-- Pending Payments -->
-                    <div class="bg-card border border-border rounded-xl p-6">
+                <div class="grid grid-cols-2 gap-6 mb-6">
+                    <div class="bg-card border border-border rounded-xl p-6 flex flex-col h-80">
                         <h3 class="text-lg font-bold mb-4">Pending Verifications</h3>
-                        <div id="pending-payments-list" class="space-y-3 max-h-48 overflow-y-auto">
-                            <!-- Rendered via JS -->
+                        <div id="pending-payments-list" class="space-y-3 overflow-y-auto pr-2 flex-1">
+                            <p class="text-sm text-gray-500">Loading...</p>
                         </div>
                     </div>
                     
-                    <!-- User Directory (Full Width) -->
-                    <div class="bg-card border border-border rounded-xl p-6 col-span-2">
-                        <h3 class="text-lg font-bold mb-4">User Directory</h3>
-                        <table class="w-full text-left border-collapse text-sm">
-                            <thead>
-                                <tr class="bg-surface text-gray-400">
-                                    <th class="p-3">User Token</th>
-                                    <th class="p-3">Role</th>
-                                    <th class="p-3">Status</th>
-                                    <th class="p-3">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody id="user-directory-table" class="divide-y divide-border">
-                                <!-- Rendered via JS -->
-                            </tbody>
-                        </table>
+                    <div class="bg-card border border-border rounded-xl p-6 h-80">
+                        <h3 class="text-lg font-bold mb-4">Dynamic EA Manager</h3>
+                        <p class="text-sm text-gray-400 mb-2">Active Binary: <span id="active-ea-name" class="text-cyan font-mono">Fetching...</span></p>
+                        <input type="file" id="ea-file" accept=".ex5,.mq5" class="text-sm mb-4 block w-full file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-surface file:text-white hover:file:bg-border">
+                        <button onclick="uploadEA()" class="btn-primary px-4 py-2 rounded-lg text-sm w-full mb-6">Deploy Binary to Nodes</button>
+                        <h3 class="text-sm font-bold mb-2">Change Admin Password</h3>
+                        <div class="flex gap-2">
+                            <input type="password" id="new-admin-pass" class="glass-input flex-1 rounded-lg px-3 py-2 text-sm" placeholder="New Password">
+                            <button onclick="changeAdminPassword()" class="bg-surface border border-border px-4 py-2 rounded-lg text-sm hover:text-neon">Update</button>
+                        </div>
                     </div>
+                </div>
+
+                <div class="bg-card border border-border rounded-xl p-6">
+                    <h3 class="text-lg font-bold mb-4">User Management Directory</h3>
+                    <table class="w-full text-left border-collapse text-sm">
+                        <thead>
+                            <tr class="bg-surface text-gray-400"><th class="p-3">User Token</th><th class="p-3">Role</th><th class="p-3">Status</th><th class="p-3">Subscription</th><th class="p-3">Action</th></tr>
+                        </thead>
+                        <tbody id="user-directory-table" class="divide-y divide-border">
+                            <tr><td colspan="5" class="p-3 text-center text-gray-500">Loading user database...</td></tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>
     </main>
 
     <script>
-        // CONFIG
-        const BACKEND_URL = "http://127.0.0.1:8000"; // Replace with actual VPS IP
-        
-        // MOCK FALLBACK DATA (For UI preview if backend is offline)
-        const MOCK_DATA = {
-            equity: 12450.50,
-            pnl: 342.20,
-            positions: [
-                { symbol: "EURUSD", side: "BUY", lot: 0.5, open_price: 1.08500, pnl: 45.20 },
-                { symbol: "BTCUSDT", side: "SELL", lot: 0.1, open_price: 64200.00, pnl: -12.50 }
-            ],
-            calendar: Array.from({length: 30}, (_, i) => (Math.random() * 200) - 50),
-            strategies: [
-                { id: 1, alias: "Apex Alpha", symbol: "XAUUSD", win_rate: 78, monthly_roi: 12.5, subs: 142 },
-                { id: 2, alias: "Crypto Momentum", symbol: "BTCUSDT", win_rate: 65, monthly_roi: 8.2, subs: 89 }
-            ],
-            admin_users: [
-                { token: "USR_101", role: "USER", status: "ACTIVE" },
-                { token: "USR_992", role: "MASTER", status: "ACTIVE" }
-            ],
-            admin_payments: [
-                { id: 1, token: "USR_555", txid: "TRC_99x...", amount: 50 }
-            ]
-        };
+        // CORE CONFIGURATION - STRICTLY NO MOCK DATA
+        const BACKEND_URL = "http://127.0.0.1:8000"; 
+        let USER_TOKEN = localStorage.getItem('rvx_user_token') || 'RVX_MASTER_001';
+        let ADMIN_TOKEN = localStorage.getItem('rvx_admin_token') || '';
 
-        // Initialize Icons
+        document.getElementById('webhook-url').value = `${BACKEND_URL}/webhook`;
         lucide.createIcons();
+        generateAlertJSON();
 
-        // State
-        let USER_TOKEN = localStorage.getItem('rovex_token') || 'TEST_USER_1'; 
-        let ADMIN_TOKEN = localStorage.getItem('rovex_admin_token');
-
-        // Router
+        // ----------------------------------------------------
+        // ROUTING ENGINE
+        // ----------------------------------------------------
         function handleRoute() {
             const hash = window.location.hash || '#webhooks';
-            const standardViews = document.getElementById('standard-views');
-            const ownerViews = document.getElementById('owner-views');
-            const sidebar = document.getElementById('sidebar');
-
-            // Hide all tabs
             document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
             document.querySelectorAll('.nav-link').forEach(el => {
                 el.classList.remove('bg-card', 'text-white', 'border-l-2', 'border-neon');
@@ -542,9 +306,9 @@ double ExtractJsonDouble(string json, string key)
             });
 
             if (hash === '#owner') {
-                standardViews.classList.add('hidden');
-                ownerViews.classList.remove('hidden');
-                sidebar.classList.add('-translate-x-full'); // Hide sidebar in admin mode
+                document.getElementById('standard-views').classList.add('hidden');
+                document.getElementById('owner-views').classList.remove('hidden');
+                document.getElementById('sidebar').classList.add('-translate-x-full'); 
                 
                 if (ADMIN_TOKEN) {
                     document.getElementById('owner-login').classList.add('hidden');
@@ -555,9 +319,9 @@ double ExtractJsonDouble(string json, string key)
                     document.getElementById('owner-panel').classList.add('hidden');
                 }
             } else {
-                sidebar.classList.remove('-translate-x-full');
-                standardViews.classList.remove('hidden');
-                ownerViews.classList.add('hidden');
+                document.getElementById('sidebar').classList.remove('-translate-x-full');
+                document.getElementById('standard-views').classList.remove('hidden');
+                document.getElementById('owner-views').classList.add('hidden');
                 
                 const targetId = hash.replace('#', '');
                 const targetTab = document.getElementById(`view-${targetId}`);
@@ -569,5 +333,334 @@ double ExtractJsonDouble(string json, string key)
                     targetNav.classList.add('bg-card', 'text-white', 'border-l-2', 'border-neon');
                 }
                 
-                if(targetId === 'copytrading') renderStrategies();
-                if(targetId === 'calendar') re
+                if(targetId === 'copy') renderStrategies();
+                if(targetId === 'calendar') renderCalendar();
+                if(targetId === 'subscriptions') loadPaymentSettings();
+            }
+        }
+        window.addEventListener('hashchange', handleRoute);
+        window.addEventListener('load', handleRoute);
+
+        // ----------------------------------------------------
+        // LIVE API FETCHER
+        // ----------------------------------------------------
+        async function apiCall(endpoint, method = 'GET', body = null, isAdmin = false) {
+            const start = Date.now();
+            try {
+                const headers = { 'Content-Type': 'application/json' };
+                if (isAdmin) headers['Authorization'] = `Bearer ${ADMIN_TOKEN}`;
+                else headers['X-User-Token'] = USER_TOKEN;
+
+                const res = await fetch(`${BACKEND_URL}${endpoint}`, { method, headers, body: body ? JSON.stringify(body) : null });
+                
+                const latency = Date.now() - start;
+                document.getElementById('ui-latency').innerText = `${latency}ms`;
+                document.getElementById('node-status-dot').className = "w-2 h-2 rounded-full bg-neon animate-pulse";
+                document.getElementById('node-status-text').innerText = "Online";
+                
+                if (!res.ok) throw new Error(await res.text());
+                return await res.json();
+            } catch (error) {
+                document.getElementById('ui-latency').innerText = `ERR`;
+                document.getElementById('node-status-dot').className = "w-2 h-2 rounded-full bg-rose";
+                document.getElementById('node-status-text').innerText = "Disconnected";
+                console.error(`API Error [${endpoint}]:`, error);
+                return null;
+            }
+        }
+
+        // ----------------------------------------------------
+        // UTILITIES
+        // ----------------------------------------------------
+        function copyToClipboard(id) {
+            const el = document.getElementById(id);
+            el.select();
+            document.execCommand('copy');
+            alert("Copied to clipboard!");
+        }
+
+        function generateAlertJSON() {
+            const payload = {
+                token: USER_TOKEN,
+                symbol: document.getElementById('ab-symbol').value,
+                action: document.getElementById('ab-action').value,
+                lot: parseFloat(document.getElementById('ab-lot').value) || 0.1,
+                sl: 0.0,
+                tp: 0.0
+            };
+            document.getElementById('ab-output').value = JSON.stringify(payload, null, 2);
+        }
+
+        async function sendTestWebhook() {
+            const payload = JSON.parse(document.getElementById('ab-output').value);
+            const res = await apiCall('/webhook', 'POST', payload);
+            if(res && res.status === "SUCCESS") alert(`Alert Executed! Routed to ${res.routed_to} endpoints.`);
+            else alert("Webhook failed or was rejected by Kill-Switch.");
+            pollDashboard();
+        }
+
+        async function closeTrade(ticket, symbol) {
+            if(!confirm(`Issue EMERGENCY CLOSE for ${symbol} [Ticket: ${ticket}]?`)) return;
+            await apiCall('/api/v1/close-trade', 'POST', { ticket, symbol });
+            pollDashboard();
+        }
+
+        // ----------------------------------------------------
+        // LIVE REAL-TIME POLLING ENGINE (Every 3 seconds)
+        // ----------------------------------------------------
+        async function pollDashboard() {
+            if (window.location.hash === '#owner') return; // Pause if admin
+            
+            const data = await apiCall(`/api/v1/user-dashboard`);
+            if(!data) return; // Silent fail on disconnect
+
+            document.getElementById('metric-equity').innerText = `$${data.equity.toFixed(2)}`;
+            
+            const pnlEl = document.getElementById('metric-pnl');
+            pnlEl.innerText = `${data.today_pnl >= 0 ? '+' : ''}$${data.today_pnl.toFixed(2)}`;
+            pnlEl.className = `text-2xl font-bold ${data.today_pnl >= 0 ? 'text-neon' : 'text-rose'}`;
+            
+            document.getElementById('metric-copiers').innerText = data.active_copiers;
+            document.getElementById('metric-signals').innerText = data.total_signals_routed;
+
+            // Full Positions Table
+            const posHtml = data.open_positions.length === 0 
+                ? `<tr><td colspan="7" class="p-8 text-center text-gray-500">No active records found in live database.</td></tr>` 
+                : data.open_positions.map(p => `
+                    <tr class="hover:bg-surface border-b border-border">
+                        <td class="p-4 font-mono text-xs text-gray-400">${p.ticket}</td>
+                        <td class="p-4 font-bold text-white">${p.symbol}</td>
+                        <td class="p-4"><span class="px-2 py-1 rounded text-[10px] font-bold ${p.side==='BUY'?'bg-neon text-dark':'bg-rose text-white'}">${p.side}</span></td>
+                        <td class="p-4 text-gray-300">${p.lot}</td>
+                        <td class="p-4 text-cyan font-mono">${p.open_price}</td>
+                        <td class="p-4 font-bold ${p.pnl >= 0 ? 'text-neon' : 'text-rose'}">${p.pnl >= 0 ? '+' : ''}$${p.pnl.toFixed(2)}</td>
+                        <td class="p-4"><button onclick="closeTrade('${p.ticket}', '${p.symbol}')" class="text-xs bg-rose/20 text-rose px-3 py-1 rounded hover:bg-rose hover:text-white transition-colors">Close</button></td>
+                    </tr>
+                `).join('');
+            document.getElementById('full-positions-table').innerHTML = posHtml;
+            
+            // Mini Positions Table
+            const miniPosHtml = data.open_positions.length === 0 
+                ? `<tr><td colspan="4" class="p-6 text-center text-gray-500">No active positions.</td></tr>` 
+                : data.open_positions.map(p => `
+                    <tr class="hover:bg-surface border-b border-border">
+                        <td class="p-4 font-bold text-sm">${p.symbol}</td>
+                        <td class="p-4"><span class="text-[10px] ${p.side==='BUY'?'text-neon':'text-rose'}">${p.side}</span></td>
+                        <td class="p-4 ${p.pnl >= 0 ? 'text-neon' : 'text-rose'} text-sm">${p.pnl >= 0 ? '+' : ''}$${p.pnl.toFixed(2)}</td>
+                        <td class="p-4"><button onclick="closeTrade('${p.ticket}', '${p.symbol}')" class="text-[10px] text-gray-400 hover:text-rose">X</button></td>
+                    </tr>
+                `).join('');
+            document.getElementById('mini-positions-table').innerHTML = miniPosHtml;
+
+            // Subscription State Update
+            document.getElementById('sub-status').innerText = data.subscription_status;
+            document.getElementById('sub-status').className = `text-lg font-bold ${data.subscription_status === 'ACTIVE' ? 'text-neon' : 'text-rose'}`;
+            if(data.subscription_expiry) {
+                document.getElementById('sub-expiry').innerText = new Date(data.subscription_expiry * 1000).toLocaleDateString();
+            }
+        }
+        setInterval(pollDashboard, 3000); 
+
+        // ----------------------------------------------------
+        // APP MODULES
+        // ----------------------------------------------------
+        async function renderStrategies() {
+            const data = await apiCall(`/api/v1/marketplace/strategies`);
+            const container = document.getElementById('strategies-container');
+            if(!data || data.strategies.length === 0) {
+                container.innerHTML = `<p class="text-gray-500 col-span-full">No active strategies available in live database.</p>`;
+                return;
+            }
+            container.innerHTML = data.strategies.map(s => `
+                <div class="bg-surface p-5 rounded-xl border border-border relative overflow-hidden group">
+                    <div class="absolute top-0 right-0 p-3"><span class="text-xs bg-card text-white px-2 py-1 rounded border border-border">${s.subscribers_count} Subs</span></div>
+                    <h4 class="font-bold text-lg mb-1 text-white">${s.alias}</h4>
+                    <p class="text-xs text-cyan mb-4">Focus: ${s.symbol}</p>
+                    <div class="grid grid-cols-3 gap-2 mb-4 text-center">
+                        <div class="bg-card p-2 rounded border border-border"><p class="text-[10px] text-gray-400">Win Rate</p><p class="font-bold text-sm">${s.win_rate}%</p></div>
+                        <div class="bg-card p-2 rounded border border-border"><p class="text-[10px] text-gray-400">Profit F.</p><p class="font-bold text-sm">${s.profit_factor}</p></div>
+                        <div class="bg-card p-2 rounded border border-border"><p class="text-[10px] text-gray-400">Monthly</p><p class="font-bold text-sm text-neon">+${s.monthly_roi}%</p></div>
+                    </div>
+                    <button onclick="subscribeCopy(${s.id})" class="w-full py-2 bg-card border border-border text-white hover:border-neon hover:text-neon rounded-lg text-sm transition-colors">Subscribe via Wallet</button>
+                </div>
+            `).join('');
+        }
+
+        async function renderCalendar() {
+            const data = await apiCall(`/api/v1/user-dashboard`);
+            const grid = document.getElementById('calendar-grid');
+            
+            // Retain Days Header
+            const headers = Array.from(grid.children).slice(0, 7);
+            grid.innerHTML = '';
+            headers.forEach(h => grid.appendChild(h));
+            
+            if(!data || !data.calendar || data.calendar.length === 0) {
+                grid.innerHTML += `<div class="col-span-7 text-center text-gray-500 py-8 text-sm">No historical trade data found in database.</div>`;
+                return;
+            }
+            
+            data.calendar.forEach(day => {
+                if(day.empty) {
+                    grid.innerHTML += `<div></div>`;
+                } else {
+                    let colorClass = day.pnl > 0 ? 'bg-neon/20 text-neon border border-neon/50' : day.pnl < 0 ? 'bg-rose/20 text-rose border border-rose/50' : 'bg-surface text-gray-400 border border-border';
+                    grid.innerHTML += `
+                        <div class="aspect-square rounded-lg flex flex-col items-center justify-center ${colorClass} p-1">
+                            <span class="text-[10px] opacity-50">${day.date.split('-')[2]}</span>
+                            <span class="text-xs font-bold">${day.pnl === 0 ? '-' : (day.pnl > 0 ? '+' : '') + '$'+day.pnl.toFixed(0)}</span>
+                            <span class="text-[8px] opacity-75">${day.trades} trades</span>
+                        </div>
+                    `;
+                }
+            });
+        }
+
+        async function saveApiKeys() {
+            const payload = {
+                exchange: document.getElementById('api-exchange').value,
+                api_key: document.getElementById('api-key').value,
+                api_secret: document.getElementById('api-secret').value
+            };
+            const res = await apiCall('/api/v1/save-keys', 'POST', payload);
+            if(res) alert("Keys successfully encrypted and stored in SQLite vault.");
+        }
+
+        async function loadPaymentSettings() {
+            const data = await apiCall('/api/v1/payment-settings');
+            if(data) {
+                document.getElementById('addr-trc20').value = data.usdt_trc20;
+                document.getElementById('addr-bep20').value = data.usdt_bep20;
+            }
+        }
+
+        async function submitPayment() {
+            const txid = document.getElementById('pay-txid').value;
+            if(!txid) return alert("TXID is required for verification.");
+            const res = await apiCall('/api/v1/submit-payment', 'POST', { txid, plan: 'PRO_TIER' });
+            if(res) {
+                alert("Payment logged into database. Awaiting master admin approval.");
+                document.getElementById('pay-txid').value = '';
+            }
+        }
+
+        async function subscribeCopy(strategyId) {
+            const res = await apiCall('/api/v1/subscribe-copy', 'POST', { strategy_id: strategyId });
+            if(res) alert("Subscription inserted into database. Live routing active.");
+        }
+
+        // ----------------------------------------------------
+        // MASTER ADMIN SUITE (Fully Operational)
+        // ----------------------------------------------------
+        async function adminLogin() {
+            const pass = document.getElementById('admin-pass').value;
+            const res = await apiCall('/api/v1/admin/login', 'POST', { password: pass });
+            if (res && res.token) {
+                ADMIN_TOKEN = res.token;
+                localStorage.setItem('rvx_admin_token', ADMIN_TOKEN);
+                handleRoute();
+            } else {
+                alert("Database authentication failed.");
+            }
+        }
+
+        function logoutAdmin() {
+            ADMIN_TOKEN = '';
+            localStorage.removeItem('rvx_admin_token');
+            window.location.hash = '#webhooks';
+        }
+
+        async function loadAdminData() {
+            // Pending Payments
+            const payments = await apiCall('/api/v1/admin/pending-payments', 'GET', null, true);
+            const pList = document.getElementById('pending-payments-list');
+            if(payments && payments.data.length > 0) {
+                pList.innerHTML = payments.data.map(p => `
+                    <div class="flex justify-between items-center p-3 bg-surface rounded-lg border border-border">
+                        <div class="overflow-hidden">
+                            <p class="text-xs font-bold text-white truncate">${p.user_token}</p>
+                            <p class="text-[10px] text-gray-500 font-mono truncate w-32">${p.txid}</p>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="approvePayment(${p.id})" class="text-xs bg-neon/20 text-neon px-2 py-1 rounded hover:bg-neon hover:text-dark">Approve</button>
+                            <button onclick="rejectPayment(${p.id})" class="text-xs bg-rose/20 text-rose px-2 py-1 rounded hover:bg-rose hover:text-white">Reject</button>
+                        </div>
+                    </div>
+                `).join('');
+            } else {
+                pList.innerHTML = '<p class="text-sm text-gray-500">Database shows 0 pending requests.</p>';
+            }
+
+            // EA Info & Kill Switch State
+            const eaInfo = await apiCall('/api/v1/admin/ea-info', 'GET', null, true);
+            if(eaInfo) {
+                document.getElementById('active-ea-name').innerText = eaInfo.file || "No binary found in storage";
+                const btn = document.getElementById('btn-killswitch');
+                const txt = document.getElementById('ks-text');
+                if(eaInfo.killswitch) {
+                    btn.classList.replace('bg-rose', 'bg-red-800');
+                    txt.innerText = 'KILL SWITCH ENGAGED';
+                } else {
+                    btn.classList.replace('bg-red-800', 'bg-rose');
+                    txt.innerText = 'ENGAGE KILL SWITCH';
+                }
+            }
+
+            // Users Table
+            const users = await apiCall('/api/v1/admin/users', 'GET', null, true);
+            if(users && users.data.length > 0) {
+                document.getElementById('user-directory-table').innerHTML = users.data.map(u => `
+                    <tr class="hover:bg-surface border-b border-border">
+                        <td class="p-3 font-mono text-xs text-white">${u.token}</td>
+                        <td class="p-3 text-xs text-gray-400">${u.role}</td>
+                        <td class="p-3 text-xs font-bold ${u.status==='ACTIVE'?'text-neon':'text-rose'}">${u.status}</td>
+                        <td class="p-3 text-xs text-gray-400">${u.subscription_status}</td>
+                        <td class="p-3"><button onclick="toggleUserStatus('${u.token}')" class="text-xs bg-card border border-border px-3 py-1 rounded hover:text-white transition-colors">Toggle</button></td>
+                    </tr>
+                `).join('');
+            } else {
+                document.getElementById('user-directory-table').innerHTML = `<tr><td colspan="5" class="p-3 text-center text-gray-500">Database empty.</td></tr>`;
+            }
+        }
+
+        async function toggleKillSwitch() {
+            await apiCall('/api/v1/admin/toggle-killswitch', 'POST', {}, true);
+            loadAdminData();
+        }
+
+        async function changeAdminPassword() {
+            const pass = document.getElementById('new-admin-pass').value;
+            if(!pass) return;
+            const res = await apiCall('/api/v1/admin/change-password', 'POST', { password: pass }, true);
+            if(res) {
+                alert("Master SQLite hash updated. Re-authentication required.");
+                logoutAdmin();
+            }
+        }
+
+        async function approvePayment(id) { await apiCall('/api/v1/admin/approve-payment', 'POST', {id}, true); loadAdminData(); }
+        async function rejectPayment(id) { await apiCall('/api/v1/admin/reject-payment', 'POST', {id}, true); loadAdminData(); }
+        async function toggleUserStatus(token) { await apiCall('/api/v1/admin/user/toggle', 'POST', {token}, true); loadAdminData(); }
+
+        async function uploadEA() {
+            const fileInput = document.getElementById('ea-file');
+            if (!fileInput.files.length) return alert("Select an EA binary (.ex5/.mq5) first.");
+            const formData = new FormData();
+            formData.append("file", fileInput.files[0]);
+            
+            try {
+                const res = await fetch(`${BACKEND_URL}/api/v1/admin/upload-ea`, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${ADMIN_TOKEN}` },
+                    body: formData
+                });
+                if(!res.ok) throw new Error("Upload Rejected by API");
+                alert("Binary physically deployed to server storage and registered in DB.");
+                loadAdminData();
+            } catch(e) {
+                alert(e.message);
+            }
+        }
+    </script>
+</body>
+</html>
